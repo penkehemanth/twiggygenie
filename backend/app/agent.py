@@ -329,7 +329,7 @@ class RuntimeLLMConfig:
             if key:
                 return (
                     AsyncOpenAI(api_key=key, base_url="https://api.groq.com/openai/v1", timeout=20.0),
-                    self.model or settings.llm_model or "llama-3.3-70b-versatile",
+                    self.model or settings.llm_model or "openai/gpt-oss-120b",
                     "groq",
                 )
 

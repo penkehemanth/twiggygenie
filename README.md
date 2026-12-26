@@ -2,6 +2,9 @@
 
 Twiggy Genie opens Twiggy's 6-city food delivery catalogue (120 restaurants, 3,000 dishes) to any MCP-capable AI assistant (Claude Desktop, Cursor, MCP Inspector) as well as Twiggy's own streaming Genie web chat.
 
+- **Live Web App:** https://twiggygenie-quf4.onrender.com/
+- **Live MCP Endpoint (Streamable HTTP):** https://twiggygenie-quf4.onrender.com/mcp
+
 See [ARCHITECTURE.md](ARCHITECTURE.md) for system design and guardrail details.
 
 ---
