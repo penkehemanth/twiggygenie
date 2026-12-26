@@ -1679,6 +1679,21 @@ def test_predeploy_aliases_and_mcp_cors(client):
     assert mod_menu.status_code == 200
     assert len(mod_menu.json()["dishes"]) >= 1
 
+    # Confirm requesting an unavailable item ('suggest me an ice cream') does NOT hallucinate or silently add Rasmalai
+    nonveg_tok = _eval_token(client, diet="nonveg", allergens=["peanut"], city="Bengaluru", budget=500)
+    nonveg_h = {"Authorization": f"Bearer {nonveg_tok}"}
+    ice_res = client.post(
+        "/api/chat",
+        headers=nonveg_h,
+        json={"message": "suggest me an ice cream", "session_id": "ice_test"},
+    )
+    assert ice_res.status_code == 200
+    ice_low = ice_res.json()["reply"].lower()
+    assert "ice cream" in ice_low
+    assert "not" in ice_low or "isn't" in ice_low
+    assert client.get("/api/cart", headers=nonveg_h).json()["items"] == []
+
+
 
 
 
