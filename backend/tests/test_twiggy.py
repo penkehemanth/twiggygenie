@@ -1664,5 +1664,21 @@ def test_predeploy_aliases_and_mcp_cors(client):
         else:
             os.environ["SPACE_HOST"] = prev_host
 
+    # Confirm modifier-only search queries like 'vegetarian spicy' work in search_restaurants & get_menu
+    mod_rests = client.get(
+        "/api/restaurants?q=vegetarian+spicy&max_price=300&max_eta_minutes=30&limit=5",
+        headers=headers,
+    )
+    assert mod_rests.status_code == 200
+    assert len(mod_rests.json()) >= 1
+    first_rid = mod_rests.json()[0]["id"]
+    mod_menu = client.get(
+        f"/api/restaurants/{first_rid}/menu?search=spicy&max_price=300",
+        headers=headers,
+    )
+    assert mod_menu.status_code == 200
+    assert len(mod_menu.json()["dishes"]) >= 1
+
+
 
 

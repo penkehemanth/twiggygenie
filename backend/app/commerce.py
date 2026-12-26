@@ -133,6 +133,19 @@ def _format_restaurant(
     )
 
 
+_QUERY_MODIFIER_WORDS = {
+    "veg", "vegetarian", "nonveg", "non-veg", "jain", "eggetarian", "egg",
+    "spicy", "hot", "mild", "medium", "fiery", "sweet", "light", "healthy",
+    "something", "anything", "food", "dish", "dishes", "meal", "meals",
+    "lunch", "dinner", "breakfast", "snack", "snacks", "fast", "quick", "cheap",
+}
+
+
+def _strip_query_modifiers(raw: str | None) -> list[str]:
+    tokens = [t.strip(",.?! ") for t in (raw or "").strip().lower().split()]
+    return [t for t in tokens if t and t not in _QUERY_MODIFIER_WORDS]
+
+
 def search_restaurants_service(
     db: Session,
     user: User,
@@ -163,6 +176,16 @@ def search_restaurants_service(
         restaurants = db.query(Restaurant).filter(Restaurant.is_open.is_(True)).all()
 
     q_lower = (query or "").strip().lower()
+    q_tokens = _strip_query_modifiers(query)
+    # Infer spice/cuisine hints if caller passed modifier-only query like "spicy" or "healthy"
+    if q_lower and not q_tokens:
+        if any(w in q_lower.split() for w in ("spicy", "hot", "fiery")) and min_spice is None:
+            min_spice = 3
+        elif "mild" in q_lower.split() and max_spice is None:
+            max_spice = 2
+        if "healthy" in q_lower.split() and not cuisine:
+            cuisine = "Healthy"
+
     results: list[RestaurantOut] = []
 
     for rest in restaurants:
@@ -185,13 +208,9 @@ def search_restaurants_service(
                 )
                 if d_eta > max_eta_minutes:
                     continue
-            if q_lower:
-                text_match = (
-                    q_lower in d.name.lower()
-                    or q_lower in rest.name.lower()
-                    or q_lower in rest.cuisine.lower()
-                )
-                if not text_match:
+            if q_tokens:
+                haystack = f"{d.name} {rest.name} {rest.cuisine}".lower()
+                if not all(tok in haystack for tok in q_tokens):
                     continue
             filtered_dishes.append(d)
 
@@ -237,6 +256,7 @@ def get_menu_service(
     out_dishes: list[DishOut] = []
     filtered_out = 0
     search_l = (search or "").strip().lower()
+    search_tokens = _strip_query_modifiers(search)
 
     for d in dishes:
         safe = _is_dish_safe(user, d)
@@ -254,7 +274,7 @@ def get_menu_service(
         eta = calculate_eta_minutes(rest.lat, rest.lng, user.lat, user.lng, d.prep_minutes)
         if max_eta_minutes is not None and eta > max_eta_minutes:
             continue
-        if search_l and search_l not in d.name.lower():
+        if search_tokens and not all(tok in d.name.lower() for tok in search_tokens):
             continue
 
         out_dishes.append(

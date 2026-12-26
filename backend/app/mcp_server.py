@@ -72,7 +72,8 @@ def _err_payload(exc: Exception) -> dict[str, Any]:
 @mcp_server.tool(
     description=(
         "Search open restaurants in the user's city (or specified city) with diet/allergen-safe dishes. "
-        "Supports filters for query, cuisine, max_price, min_rating, max_eta_minutes, and spice level (1-5)."
+        "Pass only food/restaurant names in `query` (e.g. 'dosa', 'biryani'); use `min_spice`/`max_spice`, "
+        "`max_price`, `min_rating`, `cuisine`, and `max_eta_minutes` for constraints (user diet & allergens are auto-enforced)."
     )
 )
 def search_restaurants(
