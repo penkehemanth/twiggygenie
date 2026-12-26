@@ -513,7 +513,11 @@ export default function App() {
             >
               <MapPin className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
               <span className="truncate">
-                {user.address ? `${user.address}, ${user.city}` : user.city}
+                {user.address
+                  ? user.address.toLowerCase().includes(user.city.toLowerCase())
+                    ? user.address
+                    : `${user.address}, ${user.city}`
+                  : user.city}
               </span>
               <ChevronDown className="h-3 w-3 shrink-0 tg-muted" />
             </button>

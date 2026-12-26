@@ -936,9 +936,16 @@ class GenieAgent:
                         f"• **{d['name']}** (`{d['id']}`) at **{rests[0]['name']}** — ₹{d['price']} • {d['veg_type'].upper()} • Spice {d['spice_level']}/5"
                     )
 
+            veg_notice = ""
+            if user.diet == "nonveg" and any(
+                (r.get("sample_dishes") or [{}])[0].get("veg_type") == "veg" for r in rests[:3]
+            ):
+                veg_notice = "\n_Note: Your profile is Non-Veg — showing **Veg** options matching your request (each item is tagged VEG/NONVEG so you can pick what you prefer)._"
+
             return (
                 f"🍽️ **Open Safe Restaurants & Options in {user.city}** ({len(picks)} picks for {user.diet}, no {', '.join(user.allergens or []) or 'allergens'}):\n"
                 + "\n".join(picks)
+                + veg_notice
                 + "\n\nWhich one would you like to pick? Tell me the dish or restaurant name (e.g. *\"order the first one\"*).",
                 trace,
                 False,
@@ -1332,8 +1339,8 @@ class GenieAgent:
             f"Weather & time-matched safe picks right now: {w_picks_text}.\n"
             "Weather craving guide (use real matching dishes from search_restaurants): Rainy/Monsoon → Vada Pav, Pav Bhaji, Millet Khichdi, Medu Vada, Chilli Paneer; Cold/Winter → Aloo Paratha, Dal Makhani, Paneer Butter Masala, Biryani, Gulab Jamun; Hot/Summer → Fruit Custard, Rasmalai, Quinoa Salad, Sprouts Chaat, Lemon Rice.\n"
             f"Past orders (for preference memory): {past_summary}.\n\n"
-            "DIET MEANING (CRITICAL):\n"
-            "- 'nonveg' means NO dietary restriction: the user can eat veg, egg, AND nonveg items! NEVER refuse or question vegetarian dishes (like ice cream, desserts, dosa, paneer, or salads) for a 'nonveg' user.\n"
+            "DIET MEANING & PREFERENCES (CRITICAL):\n"
+            "- 'nonveg' means NO dietary restriction: the user can eat veg, egg, AND nonveg items. For general 'nonveg' requests/recommendations, prioritize NONVEG dishes first. If a 'nonveg' user asks specifically for a veg item (e.g. 'paneer', 'dosa', 'veg biryani'), gladly show those Veg dishes AND explicitly mention in your reply that it is a **Veg** item (while their Non-Veg profile allows it).\n"
             "- 'eggetarian' allows veg + egg. 'veg' allows ONLY veg. 'jain' allows ONLY jain_friendly veg.\n\n"
             "STRICT RULES:\n"
             "1. Always use the provided MCP tools to search restaurants, read menus, manage the cart, preview, and place orders.\n"

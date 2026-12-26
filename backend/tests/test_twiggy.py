@@ -1718,7 +1718,12 @@ def test_predeploy_aliases_and_mcp_cors(client):
     r_data = rec_res.json()
     assert r_data["requires_confirmation"] is False
     assert "recommendations" in r_data["reply"].lower()
+    assert "nonveg" in r_data["reply"].lower()
     assert client.get("/api/cart", headers=nonveg_h).json()["items"] == []
+
+    # Confirm nonveg user asking specifically for veg ('paneer') sees veg options AND an explicit Veg notice
+    assert "veg" in b_data["reply"].lower()
+    assert "note:" in b_data["reply"].lower()
 
     # Confirm rainy weather food query recommends real monsoon cravings (Vada Pav / Pav Bhaji / Khichdi / Vada)
     rain_res = client.post(

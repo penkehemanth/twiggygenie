@@ -475,7 +475,11 @@ export function AuthSidebar({
               )}
               <div className="flex items-center gap-1.5">
                 <MapPin className="tg-subtle h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{user.address}, {user.city}</span>
+                <span className="truncate">
+                  {user.address.toLowerCase().includes(user.city.toLowerCase())
+                    ? user.address
+                    : `${user.address}, ${user.city}`}
+                </span>
               </div>
               <div className="flex flex-wrap gap-1 pt-1">
                 <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-500 uppercase">

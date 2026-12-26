@@ -235,7 +235,16 @@ def search_restaurants_service(
             r_out = _format_restaurant(rest, user, min_prep, matching_dish_count=len(filtered_dishes))
             if r_out.eta_minutes > max_eta_minutes:
                 continue
-        top_samples = sorted(filtered_dishes, key=lambda d: (-d.rating, d.price))[:2]
+        prefer_nonveg = (user.diet == "nonveg" and "veg" not in q_lower and "jain" not in q_lower and "paneer" not in q_lower)
+        top_samples = sorted(
+            filtered_dishes,
+            key=lambda d: (
+                1 if (prefer_nonveg and d.veg_type == "nonveg") else 0,
+                d.rating,
+                -d.price,
+            ),
+            reverse=True,
+        )[:2]
         r_out.sample_dishes = [
             SampleDishOut(
                 id=d.id,
@@ -1149,12 +1158,20 @@ def get_weather_aware_recommendations(
     )
     safe_candidates = [d for d in all_dishes if _is_dish_safe(user, d)]
 
-    def _score_dish(d: Dish) -> tuple[int, int, float]:
+    def _score_dish(d: Dish) -> tuple[int, int, int, float]:
         rest = rest_by_id[d.restaurant_id]
         name_l = d.name.lower()
         kw_score = next((len(craving_keywords) - idx for idx, kw in enumerate(craving_keywords) if kw in name_l), 0)
         cui_score = next((len(cuisines_ordered) - idx for idx, cui in enumerate(cuisines_ordered) if cui.lower() == rest.cuisine.lower()), 0)
-        return (kw_score, cui_score, d.rating)
+        diet_pref = 0
+        if user.diet == "nonveg":
+            diet_pref = 2 if d.veg_type == "nonveg" else (1 if d.veg_type == "egg" else 0)
+        elif user.diet == "eggetarian":
+            diet_pref = 1 if d.veg_type == "egg" else 0
+        # For general weather/meal picks on nonveg profiles, prefer nonveg dishes unless a specific weather craving keyword matched strongly
+        if user.diet == "nonveg" and weather_mode != "rain":
+            return (diet_pref, kw_score, cui_score, d.rating)
+        return (kw_score, diet_pref, cui_score, d.rating)
 
     safe_candidates.sort(key=_score_dish, reverse=True)
 
