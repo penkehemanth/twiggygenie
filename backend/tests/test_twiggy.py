@@ -1708,6 +1708,19 @@ def test_predeploy_aliases_and_mcp_cors(client):
     assert len(rests_with_samples) >= 2
     assert len(rests_with_samples[0].get("sample_dishes", [])) >= 1
 
+    # Confirm general recommendation request ('what you recomend for me') uses time-of-day picks and does NOT add to cart
+    rec_res = client.post(
+        "/api/chat",
+        headers=nonveg_h,
+        json={"message": "what you recomend for me", "session_id": "rec_time_test"},
+    )
+    assert rec_res.status_code == 200
+    r_data = rec_res.json()
+    assert r_data["requires_confirmation"] is False
+    assert "recommendations" in r_data["reply"].lower()
+    assert client.get("/api/cart", headers=nonveg_h).json()["items"] == []
+
+
 
 
 

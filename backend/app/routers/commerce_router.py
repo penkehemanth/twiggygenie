@@ -26,6 +26,7 @@ from ..commerce import (
     view_cart_service,
 )
 from ..database import get_db
+from ..guardrails import get_ist_meal_context
 from ..models import Dish, GroupOrder, GroupOrderItem, Restaurant, User
 from ..security import rate_limit_dependency, sanitize_plain_text
 from ..schemas import (
@@ -480,26 +481,13 @@ def _fetch_city_weather(lat: float, lng: float) -> dict:
     }
 
 
-def _meal_period_for_hour(hour: int) -> tuple[str, list[str]]:
-    if 5 <= hour < 11:
-        return "Breakfast", ["South Indian", "Healthy"]
-    if 11 <= hour < 16:
-        return "Lunch", ["Biryani", "North Indian", "South Indian", "Healthy"]
-    if 16 <= hour < 19:
-        return "Evening Snacks", ["Street Food", "Desserts", "South Indian"]
-    if 19 <= hour < 23:
-        return "Dinner", ["North Indian", "Biryani", "Chinese", "South Indian"]
-    return "Late Night", ["Biryani", "Desserts", "Street Food"]
-
-
 @router.get("/suggestions")
 def get_smart_suggestions(
     hour_override: int | None = Query(default=None, ge=0, le=23),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    hour = hour_override if hour_override is not None else datetime.now().hour
-    meal_period, preferred_cuisines = _meal_period_for_hour(hour)
+    _hour, _time_label, meal_period, preferred_cuisines = get_ist_meal_context(hour_override)
     weather = _fetch_city_weather(user.lat, user.lng)
 
     if weather["is_rainy"]:

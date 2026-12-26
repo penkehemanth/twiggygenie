@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import math
 import re
 from typing import Iterable
@@ -189,6 +190,27 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
     return r * c
+
+
+def meal_period_for_hour(hour: int) -> tuple[str, list[str]]:
+    if 5 <= hour < 11:
+        return "Breakfast", ["South Indian", "Healthy"]
+    if 11 <= hour < 16:
+        return "Lunch", ["North Indian", "Biryani", "South Indian", "Healthy"]
+    if 16 <= hour < 19:
+        return "Evening Snacks", ["Street Food", "Desserts", "Chinese"]
+    if 19 <= hour < 23:
+        return "Dinner", ["North Indian", "Chinese", "Biryani", "Seafood"]
+    return "Late Night", ["Desserts", "Biryani", "Street Food"]
+
+
+def get_ist_meal_context(hour_override: int | None = None) -> tuple[int, str, str, list[str]]:
+    ist = timezone(timedelta(hours=5, minutes=30))
+    now_ist = datetime.now(ist)
+    hour = hour_override if hour_override is not None else now_ist.hour
+    period, cuisines = meal_period_for_hour(hour)
+    time_label = now_ist.strftime("%I:%M %p IST")
+    return hour, time_label, period, cuisines
 
 
 def calculate_eta_minutes(
