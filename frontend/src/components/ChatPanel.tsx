@@ -29,7 +29,7 @@ import {
 } from 'lucide-react'
 import type { SmartSuggestionsData } from '../api'
 import type { ChatMsg, Order, ThemeId, ToolTraceItem } from '../types'
-import { getDishImage, getRestaurantImage } from './FoodVisuals'
+import { VegMark, getDishImage, getRestaurantImage } from './FoodVisuals'
 
 interface Props {
   theme: ThemeId
@@ -87,6 +87,117 @@ function stripMarkdownForSpeech(text: string): string {
     .replace(/[•🛡️📦✅🧾⚠️🍽️🛒]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+interface ParsedChatDish {
+  dishName: string
+  displayName: string
+  restaurantName?: string
+  price?: number
+  eta?: number
+  vegType?: string
+}
+
+function extractChatDishes(text: string): ParsedChatDish[] {
+  if (!text) return []
+  const headerRestMatch = text.match(/(?:at|from)\s+\*\*([^*]+)\*\*/i)
+  const fallbackRest = headerRestMatch ? headerRestMatch[1].trim() : undefined
+
+  const results: ParsedChatDish[] = []
+  const seen = new Set<string>()
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim()
+    if (!/^(?:[•\-*]|\d+[.)])\s+/.test(line)) continue
+    if (!/₹\s*\d+|\(`D\d+`\)/i.test(line)) continue
+
+    const boldMatch = line.match(/\*\*([^*]+)\*\*/)
+    if (!boldMatch) continue
+    const displayName = boldMatch[1].trim()
+    if (/^(?:total|your cart|subtotal|confirmation|delivery)/i.test(displayName)) continue
+
+    const dishName = displayName.replace(/^\d+\s*[×x]\s*/i, '').trim()
+    if (!dishName || seen.has(dishName.toLowerCase())) continue
+    seen.add(dishName.toLowerCase())
+
+    const lineRestMatch = line.match(/(?:at|from)\s+\*\*([^*]+)\*\*/i)
+    const priceMatch = line.match(/₹\s*(\d+)/)
+    const etaMatch = line.match(/ETA\s*~?(\d+)\s*min/i)
+    const vegMatch = line.match(/\b(NONVEG|NON-VEG|VEG|EGG|JAIN)\b/i)
+
+    results.push({
+      dishName,
+      displayName,
+      restaurantName: (lineRestMatch ? lineRestMatch[1].trim() : fallbackRest) || undefined,
+      price: priceMatch ? Number(priceMatch[1]) : undefined,
+      eta: etaMatch ? Number(etaMatch[1]) : undefined,
+      vegType: vegMatch ? vegMatch[1].toLowerCase().replace('-', '') : undefined,
+    })
+    if (results.length >= 4) break
+  }
+  return results
+}
+
+function ChatDishStrip({
+  dishes,
+  selectable,
+  disabled,
+  onSelect,
+}: {
+  dishes: ParsedChatDish[]
+  selectable: boolean
+  disabled: boolean
+  onSelect: (dish: ParsedChatDish) => void
+}) {
+  if (dishes.length === 0) return null
+  return (
+    <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+      {dishes.map((d) => {
+        const imgSrc = getDishImage(d.dishName, d.restaurantName)
+        const inner = (
+          <>
+            <img
+              src={imgSrc}
+              alt={d.dishName}
+              loading="lazy"
+              className="h-9 w-9 sm:h-10 sm:w-10 shrink-0 rounded-lg object-cover border tg-border-soft"
+            />
+            <div className="min-w-0 flex-1 text-left">
+              <div className="flex items-center gap-1 min-w-0">
+                {d.vegType && <VegMark vegType={d.vegType === 'jain' ? 'veg' : d.vegType} />}
+                <span className="truncate text-[11px] sm:text-xs font-semibold">{d.displayName}</span>
+              </div>
+              <div className="tg-muted truncate text-[10px]">
+                {[d.restaurantName, d.eta ? `~${d.eta}m` : null].filter(Boolean).join(' • ') || 'Kitchen pick'}
+              </div>
+            </div>
+            {d.price !== undefined && (
+              <span className="tg-pill-accent shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold">
+                ₹{d.price}
+              </span>
+            )}
+          </>
+        )
+        return selectable ? (
+          <button
+            key={`${d.dishName}-${d.restaurantName || ''}`}
+            type="button"
+            disabled={disabled}
+            onClick={() => onSelect(d)}
+            className="tg-card flex items-center gap-2 rounded-xl border p-1.5 transition hover:border-rose-500/40 disabled:opacity-50"
+          >
+            {inner}
+          </button>
+        ) : (
+          <div
+            key={`${d.dishName}-${d.restaurantName || ''}`}
+            className="tg-card flex items-center gap-2 rounded-xl border p-1.5"
+          >
+            {inner}
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 /** Renders bold **spans**, _italic_ spans, and `code` spans cleanly instead of showing raw markdown markers. */
@@ -782,6 +893,10 @@ export function ChatPanel({
         ) : (
           messages.map((m) => {
             const liveOrder = m.liveOrderId ? orders.find((o) => o.id === m.liveOrderId) : undefined
+            const chatDishes =
+              m.role === 'assistant' && !liveOrder && !m.streaming && m.content
+                ? extractChatDishes(m.content)
+                : []
             return (
               <div
                 key={m.id}
@@ -789,8 +904,10 @@ export function ChatPanel({
               >
                 <div
                   className={`${
-                    liveOrder ? 'w-full max-w-[92%] sm:max-w-[85%]' : 'max-w-[85%]'
-                  } rounded-2xl px-4 py-3 text-sm shadow-sm ${
+                    liveOrder || chatDishes.length > 0
+                      ? 'w-full max-w-[94%] sm:max-w-[85%]'
+                      : 'max-w-[88%] sm:max-w-[85%]'
+                  } rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 text-sm shadow-sm ${
                     m.role === 'user'
                       ? 'tg-user-msg font-medium'
                       : 'tg-card-alt border'
@@ -800,6 +917,20 @@ export function ChatPanel({
                     <ToolTraceList trace={m.tool_trace} />
                   )}
                   {m.content && <FormattedText text={m.content} />}
+                  {chatDishes.length > 0 && (
+                    <ChatDishStrip
+                      dishes={chatDishes}
+                      selectable={!m.requires_confirmation}
+                      disabled={disabled || streaming}
+                      onSelect={(d) =>
+                        onSend(
+                          d.restaurantName
+                            ? `order ${d.dishName} from ${d.restaurantName}`
+                            : `order ${d.dishName}`
+                        )
+                      }
+                    />
+                  )}
                   {liveOrder && (
                     <LiveOrderChatCard order={liveOrder} onOpenOrders={onOpenOrders} />
                   )}
