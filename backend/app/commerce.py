@@ -1,7 +1,9 @@
-import hashlib
 from datetime import datetime, timedelta, timezone
+import hashlib
+from typing import Any
 from uuid import uuid4
 
+import httpx
 from sqlalchemy.orm import Session
 
 from .config import settings
@@ -9,6 +11,7 @@ from .guardrails import (
     calculate_eta_minutes,
     check_dish_guardrails,
     find_allergen_conflicts,
+    get_ist_meal_context,
     haversine_km,
     is_dish_diet_compatible,
     normalize_city_name,
@@ -1007,3 +1010,186 @@ def reorder_service(db: Session, user: User, order_id: str) -> CartOut:
             replace_cart_if_different_restaurant=True,
         )
     return view_cart_service(db, user)
+
+
+WMO_WEATHER_LABELS: dict[int, str] = {
+    0: "Clear sky",
+    1: "Mainly clear",
+    2: "Partly cloudy",
+    3: "Overcast",
+    45: "Foggy",
+    48: "Foggy",
+    51: "Light drizzle",
+    53: "Drizzle",
+    55: "Dense drizzle",
+    56: "Drizzle",
+    57: "Drizzle",
+    61: "Light rain",
+    63: "Rainy",
+    65: "Heavy rain",
+    66: "Rainy",
+    67: "Heavy rain",
+    80: "Rain showers",
+    81: "Heavy showers",
+    82: "Heavy showers",
+    95: "Thunderstorm",
+    96: "Thunderstorm",
+    99: "Thunderstorm",
+}
+
+WEATHER_CRAVINGS: dict[str, dict[str, Any]] = {
+    "rain": {
+        "cuisines": ["Street Food", "Chinese", "South Indian", "North Indian"],
+        "keywords": [
+            "vada pav", "pav bhaji", "millet khichdi", "medu vada", "chole bhature",
+            "dabeli", "veg manchurian", "chilli paneer", "mysore masala dosa", "aloo paratha",
+        ],
+        "mood": "Rainy weather calls for hot, crispy comfort food like Vada Pav, Pav Bhaji & warm Khichdi",
+    },
+    "cold": {
+        "cuisines": ["North Indian", "Biryani", "Chinese", "Desserts"],
+        "keywords": [
+            "aloo paratha", "dal makhani", "paneer butter masala", "butter chicken",
+            "rogan josh", "hyderabadi chicken biryani", "veg dum biryani", "gulab jamun", "veg thali",
+        ],
+        "mood": "Cool weather — warm stuffed parathas, rich curries & steaming biryani hit the spot",
+    },
+    "hot": {
+        "cuisines": ["Healthy", "Desserts", "South Indian", "Street Food"],
+        "keywords": [
+            "fruit custard", "rasmalai", "quinoa salad", "paneer tikka salad",
+            "sprouts chaat", "lemon rice", "idli sambar", "grilled chicken bowl", "bhel puri",
+        ],
+        "mood": "Warm weather — light salads, lemon rice & chilled custard or rasmalai keep you refreshed",
+    },
+}
+
+
+def fetch_city_weather(lat: float, lng: float) -> dict[str, Any]:
+    try:
+        r = httpx.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={"latitude": lat, "longitude": lng, "current_weather": "true"},
+            timeout=1.5,
+        )
+        if r.status_code == 200:
+            cw = r.json().get("current_weather", {})
+            code = int(cw.get("weathercode", 0))
+            return {
+                "temp_c": round(float(cw.get("temperature", 26.0)), 1),
+                "weathercode": code,
+                "condition": WMO_WEATHER_LABELS.get(code, "Pleasant"),
+                "is_rainy": code >= 51,
+                "is_live": True,
+            }
+    except Exception:
+        pass
+    return {
+        "temp_c": 26.0,
+        "weathercode": 1,
+        "condition": "Pleasant",
+        "is_rainy": False,
+        "is_live": False,
+    }
+
+
+def _classify_weather_mode(weather: dict[str, Any], weather_override: str | None = None) -> str | None:
+    if weather_override in {"rain", "cold", "hot"}:
+        return weather_override
+    if weather.get("is_rainy"):
+        return "rain"
+    temp = float(weather.get("temp_c", 26.0))
+    if temp >= 31.0:
+        return "hot"
+    if temp <= 21.0:
+        return "cold"
+    return None
+
+
+def get_weather_aware_recommendations(
+    db: Session,
+    user: User,
+    hour_override: int | None = None,
+    weather_override: str | None = None,
+    max_price: int | None = None,
+) -> dict[str, Any]:
+    _hr, time_label, meal_period, preferred_cuisines = get_ist_meal_context(hour_override)
+    weather = fetch_city_weather(user.lat, user.lng)
+    if weather_override == "rain":
+        weather = {**weather, "condition": "Rainy cravings", "is_rainy": True}
+    elif weather_override == "cold":
+        weather = {**weather, "temp_c": min(float(weather.get("temp_c", 18.0)), 18.0), "condition": "Cool weather"}
+    elif weather_override == "hot":
+        weather = {**weather, "temp_c": max(float(weather.get("temp_c", 34.0)), 34.0), "condition": "Hot & sunny"}
+
+    weather_mode = _classify_weather_mode(weather, weather_override)
+    craving = WEATHER_CRAVINGS.get(weather_mode or "")
+    if craving:
+        cuisines_ordered = list(dict.fromkeys(craving["cuisines"] + preferred_cuisines))
+        craving_keywords = craving["keywords"]
+        mood = craving["mood"]
+    else:
+        cuisines_ordered = list(preferred_cuisines)
+        craving_keywords = []
+        mood = f"Great {meal_period.lower()} weather in {user.city}"
+
+    budget_cap = max_price if max_price is not None else user.budget
+    open_rests = (
+        db.query(Restaurant)
+        .filter(Restaurant.city.ilike(user.city), Restaurant.is_open.is_(True))
+        .all()
+    )
+    rest_by_id = {r.id: r for r in open_rests}
+    all_dishes = (
+        db.query(Dish)
+        .filter(Dish.restaurant_id.in_(list(rest_by_id.keys())), Dish.price <= budget_cap)
+        .all()
+        if rest_by_id
+        else []
+    )
+    safe_candidates = [d for d in all_dishes if _is_dish_safe(user, d)]
+
+    def _score_dish(d: Dish) -> tuple[int, int, float]:
+        rest = rest_by_id[d.restaurant_id]
+        name_l = d.name.lower()
+        kw_score = next((len(craving_keywords) - idx for idx, kw in enumerate(craving_keywords) if kw in name_l), 0)
+        cui_score = next((len(cuisines_ordered) - idx for idx, cui in enumerate(cuisines_ordered) if cui.lower() == rest.cuisine.lower()), 0)
+        return (kw_score, cui_score, d.rating)
+
+    safe_candidates.sort(key=_score_dish, reverse=True)
+
+    dishes_out: list[dict[str, Any]] = []
+    used_rests: set[str] = set()
+    used_bases: set[str] = set()
+    for d in safe_candidates:
+        rest = rest_by_id[d.restaurant_id]
+        base_name = d.name.split(" (")[0].lower()
+        if rest.id in used_rests or base_name in used_bases:
+            continue
+        used_rests.add(rest.id)
+        used_bases.add(base_name)
+        dishes_out.append(
+            {
+                "dish_id": d.id,
+                "dish_name": d.name,
+                "restaurant_id": rest.id,
+                "restaurant_name": rest.name,
+                "cuisine": rest.cuisine,
+                "price": d.price,
+                "eta_minutes": calculate_eta_minutes(rest.lat, rest.lng, user.lat, user.lng, d.prep_minutes),
+                "spice_level": d.spice_level,
+                "veg_type": d.veg_type,
+            }
+        )
+        if len(dishes_out) >= 4:
+            break
+
+    return {
+        "city": user.city,
+        "time_label": time_label,
+        "meal_period": meal_period,
+        "weather_mode": weather_mode or "pleasant",
+        "weather": weather,
+        "mood": mood,
+        "suggestions": dishes_out,
+    }

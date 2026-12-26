@@ -1720,6 +1720,19 @@ def test_predeploy_aliases_and_mcp_cors(client):
     assert "recommendations" in r_data["reply"].lower()
     assert client.get("/api/cart", headers=nonveg_h).json()["items"] == []
 
+    # Confirm rainy weather food query recommends real monsoon cravings (Vada Pav / Pav Bhaji / Khichdi / Vada)
+    rain_res = client.post(
+        "/api/chat",
+        headers=headers,
+        json={"message": "what do people eat in rainy weather", "session_id": "rain_rec_test"},
+    )
+    assert rain_res.status_code == 200
+    rain_data = rain_res.json()
+    assert rain_data["requires_confirmation"] is False
+    assert "rainy" in rain_data["reply"].lower()
+    assert client.get("/api/cart", headers=headers).json()["items"] == []
+
+
 
 
 

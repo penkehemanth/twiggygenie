@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from .commerce import (
     clear_cart_service,
+    get_weather_aware_recommendations,
     list_orders_service,
     update_cart_item_service,
     view_cart_service,
@@ -791,18 +792,30 @@ class GenieAgent:
             )
         )
         has_bare_food_item = bool(parsed["dish_query"] or parsed["cuisine"])
+        weather_override: str | None = None
+        if any(w in low for w in ("rain", "rainy", "monsoon", "drizzle", "baarish", "barish")):
+            weather_override = "rain"
+        elif any(w in low for w in ("cold", "winter", "chilly", "sardi", "thand")):
+            weather_override = "cold"
+        elif any(w in low for w in ("hot ", "summer", "sunny", "garmi")):
+            weather_override = "hot"
+
         wants_recommendation = (
             "whatever they recommend" not in low
-            and any(
-                kw in low
-                for kw in (
-                    "recommend",
-                    "recomend",
-                    "suggest",
-                    "what should i eat",
-                    "what to eat",
-                    "what can i eat",
-                    "hungry",
+            and (
+                bool(weather_override)
+                or any(
+                    kw in low
+                    for kw in (
+                        "recommend",
+                        "recomend",
+                        "suggest",
+                        "weather",
+                        "what should i eat",
+                        "what to eat",
+                        "what can i eat",
+                        "hungry",
+                    )
                 )
             )
             and not parsed["dish_query"]
@@ -810,38 +823,23 @@ class GenieAgent:
             and not has_explicit_order_verb
         )
         if wants_recommendation:
-            _hr, time_label, meal_period, meal_cuisines = get_ist_meal_context()
+            rec_data = get_weather_aware_recommendations(
+                db=db,
+                user=user,
+                weather_override=weather_override,
+                max_price=parsed["max_total"],
+            )
+            w = rec_data["weather"]
+            w_icon = "🌧️" if w.get("is_rainy") else ("☀️" if w.get("temp_c", 26) >= 31 else ("❄️" if w.get("temp_c", 26) <= 21 else "🌤️"))
             picks: list[str] = []
-            seen_ids: set[str] = set()
-            for cui in meal_cuisines[:3]:
-                s_res = await self._call_tool(
-                    user.id,
-                    "search_restaurants",
-                    {
-                        "cuisine": cui,
-                        "max_price": parsed["max_total"] or user.budget,
-                        "min_spice": parsed["min_spice"],
-                        "max_spice": parsed["max_spice"],
-                        "limit": 3,
-                    },
-                    trace,
+            for s in rec_data.get("suggestions", [])[:3]:
+                picks.append(
+                    f"• **{s['dish_name']}** (`{s['dish_id']}`) at **{s['restaurant_name']}** ({s['cuisine']}) — ₹{s['price']} • {s['veg_type'].upper()} • Spice {s['spice_level']}/5 • ETA ~{s['eta_minutes']} min"
                 )
-                for r in s_res.get("restaurants", []):
-                    for sd in r.get("sample_dishes") or []:
-                        if sd["id"] in seen_ids:
-                            continue
-                        seen_ids.add(sd["id"])
-                        picks.append(
-                            f"• **{sd['name']}** (`{sd['id']}`) at **{r['name']}** ({r['cuisine']}) — ₹{sd['price']} • {sd['veg_type'].upper()} • Spice {sd['spice_level']}/5 • ETA ~{sd['eta_minutes']} min"
-                        )
-                        break
-                    if len(picks) >= 3:
-                        break
-                if len(picks) >= 3:
-                    break
             if picks:
                 return (
-                    f"🕒 **{meal_period} Recommendations ({time_label})** in {user.city} (safe for {user.diet}, no {', '.join(user.allergens or []) or 'allergens'}):\n"
+                    f"{w_icon} **{rec_data['meal_period']} Recommendations ({rec_data['time_label']} • {w['temp_c']}°C {w['condition']})** in {user.city}:\n"
+                    f"_{rec_data['mood']}_\n\n"
                     + "\n".join(picks)
                     + "\n\nTap any dish card below or tell me which one you'd like to order!",
                     trace,
@@ -1317,12 +1315,22 @@ class GenieAgent:
             for o in past_orders
         ) or "none"
 
-        _hr, time_label, meal_period, meal_cuisines = get_ist_meal_context()
+        weather_ctx = get_weather_aware_recommendations(db=db, user=user)
+        time_label = weather_ctx["time_label"]
+        meal_period = weather_ctx["meal_period"]
+        w_info = weather_ctx["weather"]
+        w_picks_text = ", ".join(
+            f"{s['dish_name']} at {s['restaurant_name']} (₹{s['price']})"
+            for s in weather_ctx.get("suggestions", [])[:3]
+        ) or "none"
+        meal_cuisines = ["North Indian", "Biryani", "Chinese", "Street Food", "Healthy", "Desserts"]
         system_prompt = (
             "You are Genie, Twiggy's helpful food-ordering AI assistant.\n"
             f"Authenticated user profile: city={user.city}, diet={user.diet}, "
             f"allergens={user.allergens}, budget=₹{user.budget}, address={user.address}.\n"
-            f"Current local time (India): {time_label} ({meal_period}) — best-suited cuisines right now: {', '.join(meal_cuisines)}.\n"
+            f"Current local time (India): {time_label} ({meal_period}) | Live city weather: {w_info['temp_c']}°C {w_info['condition']} ({weather_ctx['mood']}).\n"
+            f"Weather & time-matched safe picks right now: {w_picks_text}.\n"
+            "Weather craving guide (use real matching dishes from search_restaurants): Rainy/Monsoon → Vada Pav, Pav Bhaji, Millet Khichdi, Medu Vada, Chilli Paneer; Cold/Winter → Aloo Paratha, Dal Makhani, Paneer Butter Masala, Biryani, Gulab Jamun; Hot/Summer → Fruit Custard, Rasmalai, Quinoa Salad, Sprouts Chaat, Lemon Rice.\n"
             f"Past orders (for preference memory): {past_summary}.\n\n"
             "DIET MEANING (CRITICAL):\n"
             "- 'nonveg' means NO dietary restriction: the user can eat veg, egg, AND nonveg items! NEVER refuse or question vegetarian dishes (like ice cream, desserts, dosa, paneer, or salads) for a 'nonveg' user.\n"

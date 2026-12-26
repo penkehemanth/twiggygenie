@@ -15,6 +15,7 @@ from ..commerce import (
     cancel_order_service,
     clear_cart_service,
     get_menu_service,
+    get_weather_aware_recommendations,
     list_orders_service,
     place_order_service,
     preview_order_service,
@@ -26,7 +27,6 @@ from ..commerce import (
     view_cart_service,
 )
 from ..database import get_db
-from ..guardrails import get_ist_meal_context
 from ..models import Dish, GroupOrder, GroupOrderItem, Restaurant, User
 from ..security import rate_limit_dependency, sanitize_plain_text
 from ..schemas import (
@@ -434,110 +434,13 @@ def import_group_to_cart(
     return view_cart_service(db, user)
 
 
-WMO_WEATHER_LABELS = {
-    0: "Clear sky",
-    1: "Mainly clear",
-    2: "Partly cloudy",
-    3: "Overcast",
-    45: "Foggy",
-    48: "Foggy",
-    51: "Light drizzle",
-    53: "Drizzle",
-    55: "Dense drizzle",
-    61: "Light rain",
-    63: "Rainy",
-    65: "Heavy rain",
-    80: "Rain showers",
-    81: "Heavy showers",
-    95: "Thunderstorm",
-}
-
-
-def _fetch_city_weather(lat: float, lng: float) -> dict:
-    try:
-        r = httpx.get(
-            "https://api.open-meteo.com/v1/forecast",
-            params={"latitude": lat, "longitude": lng, "current_weather": "true"},
-            timeout=1.5,
-        )
-        if r.status_code == 200:
-            cw = r.json().get("current_weather", {})
-            code = int(cw.get("weathercode", 0))
-            return {
-                "temp_c": round(float(cw.get("temperature", 26.0)), 1),
-                "weathercode": code,
-                "condition": WMO_WEATHER_LABELS.get(code, "Pleasant"),
-                "is_rainy": code >= 51,
-                "is_live": True,
-            }
-    except Exception:
-        pass
-    return {
-        "temp_c": 26.0,
-        "weathercode": 1,
-        "condition": "Pleasant",
-        "is_rainy": False,
-        "is_live": False,
-    }
-
-
 @router.get("/suggestions")
 def get_smart_suggestions(
     hour_override: int | None = Query(default=None, ge=0, le=23),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _hour, _time_label, meal_period, preferred_cuisines = get_ist_meal_context(hour_override)
-    weather = _fetch_city_weather(user.lat, user.lng)
-
-    if weather["is_rainy"]:
-        weather_cuisines = ["Street Food", "South Indian", "North Indian"]
-        mood = "Rainy weather calls for hot, crispy comfort food"
-    elif weather["temp_c"] >= 31:
-        weather_cuisines = ["Healthy", "Desserts", "South Indian"]
-        mood = "Warm weather — light meals & cool treats fit best"
-    elif weather["temp_c"] <= 20:
-        weather_cuisines = ["Biryani", "North Indian", "Chinese"]
-        mood = "Cool breeze — warm, hearty dishes hit the spot"
-    else:
-        weather_cuisines = preferred_cuisines
-        mood = f"Great {meal_period.lower()} weather in {user.city}"
-
-    cuisines_ordered = list(dict.fromkeys(weather_cuisines + preferred_cuisines))
-    dishes_out = []
-    for cui in cuisines_ordered:
-        rests = search_restaurants_service(
-            db=db, user=user, cuisine=cui, max_price=user.budget, limit=2
-        )
-        for rest in rests:
-            menu = get_menu_service(db=db, user=user, restaurant_id=rest.id, max_price=user.budget)
-            if menu.dishes:
-                d = menu.dishes[0]
-                dishes_out.append(
-                    {
-                        "dish_id": d.id,
-                        "dish_name": d.name,
-                        "restaurant_id": rest.id,
-                        "restaurant_name": rest.name,
-                        "cuisine": rest.cuisine,
-                        "price": d.price,
-                        "eta_minutes": d.eta_minutes,
-                        "spice_level": d.spice_level,
-                        "veg_type": d.veg_type,
-                    }
-                )
-            if len(dishes_out) >= 4:
-                break
-        if len(dishes_out) >= 4:
-            break
-
-    return {
-        "city": user.city,
-        "meal_period": meal_period,
-        "weather": weather,
-        "mood": mood,
-        "suggestions": dishes_out,
-    }
+    return get_weather_aware_recommendations(db=db, user=user, hour_override=hour_override)
 
 
 @router.get("/public/restaurants")
