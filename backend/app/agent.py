@@ -210,6 +210,55 @@ CONFIRM_REGEX = re.compile(
     re.IGNORECASE,
 )
 
+_NONVEG_WORDS_RE = re.compile(
+    r"\b(?:chicken|mutton|lamb|fish|prawn|prawns|shrimp|crab|meat|keema|pepperoni|nonveg|non-veg|non veg)\b",
+    re.IGNORECASE,
+)
+_EGG_WORDS_RE = re.compile(r"\b(?:egg|eggs|omelette|omelet|bhurji|anda)\b", re.IGNORECASE)
+_NONJAIN_WORDS_RE = re.compile(r"\b(?:onion|garlic|aloo|potato|potatoes)\b", re.IGNORECASE)
+
+
+def _format_diet_notice(user_diet: str, veg_types: list[str]) -> str:
+    """Return a clear user-facing note explaining how picks relate to the user's diet profile."""
+    vset = {v.lower() for v in veg_types if v}
+    if user_diet == "nonveg":
+        if "veg" in vset and "nonveg" not in vset and "egg" not in vset:
+            return "\n_Note: Your profile is Non-Veg — showing **Veg** options matching your request (each item is tagged VEG/NONVEG so you can pick what you prefer)._"
+        if vset & {"veg", "egg"}:
+            return "\n_Note: Your profile is Non-Veg — showing matching **Veg/Egg** & Non-Veg options (each item is clearly tagged)._"
+        return ""
+    if user_diet == "eggetarian":
+        if "veg" in vset and "egg" not in vset:
+            return "\n_Note: Your profile is Eggetarian — showing **Veg** options matching your request (your Eggetarian profile allows both Egg and Veg items)._"
+        if "veg" in vset:
+            return "\n_Note: Your profile is Eggetarian — showing matching **Egg & Veg** options (each item is clearly tagged EGG/VEG)._"
+        return ""
+    if user_diet == "jain":
+        return "\n_Note: Filtered strictly for your **Jain** profile (Jain-friendly vegetarian items only)._"
+    if user_diet == "veg":
+        return "\n_Note: Filtered strictly for your **Veg** profile (100% vegetarian items only)._"
+    return ""
+
+
+def _detect_diet_conflict(user_diet: str, text: str) -> str | None:
+    """Detect if a query explicitly asks for an item category incompatible with user_diet."""
+    if user_diet == "eggetarian":
+        if _NONVEG_WORDS_RE.search(text):
+            return "non-veg"
+    elif user_diet == "veg":
+        if _NONVEG_WORDS_RE.search(text):
+            return "non-veg"
+        if _EGG_WORDS_RE.search(text):
+            return "egg"
+    elif user_diet == "jain":
+        if _NONVEG_WORDS_RE.search(text):
+            return "non-veg"
+        if _EGG_WORDS_RE.search(text):
+            return "egg"
+        if _NONJAIN_WORDS_RE.search(text):
+            return "non-Jain (onion/garlic/root veg)"
+    return None
+
 _SMALL_NUM_WORDS: dict[str, int] = {
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
     "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
@@ -831,16 +880,20 @@ class GenieAgent:
             )
             w = rec_data["weather"]
             w_icon = "🌧️" if w.get("is_rainy") else ("☀️" if w.get("temp_c", 26) >= 31 else ("❄️" if w.get("temp_c", 26) <= 21 else "🌤️"))
+            top_sugs = rec_data.get("suggestions", [])[:3]
             picks: list[str] = []
-            for s in rec_data.get("suggestions", [])[:3]:
+            for s in top_sugs:
+                tag = "JAIN • VEG" if user.diet == "jain" else s["veg_type"].upper()
                 picks.append(
-                    f"• **{s['dish_name']}** (`{s['dish_id']}`) at **{s['restaurant_name']}** ({s['cuisine']}) — ₹{s['price']} • {s['veg_type'].upper()} • Spice {s['spice_level']}/5 • ETA ~{s['eta_minutes']} min"
+                    f"• **{s['dish_name']}** (`{s['dish_id']}`) at **{s['restaurant_name']}** ({s['cuisine']}) — ₹{s['price']} • {tag} • Spice {s['spice_level']}/5 • ETA ~{s['eta_minutes']} min"
                 )
             if picks:
+                diet_notice = _format_diet_notice(user.diet, [s["veg_type"] for s in top_sugs])
                 return (
                     f"{w_icon} **{rec_data['meal_period']} Recommendations ({rec_data['time_label']} • {w['temp_c']}°C {w['condition']})** in {user.city}:\n"
                     f"_{rec_data['mood']}_\n\n"
                     + "\n".join(picks)
+                    + diet_notice
                     + "\n\nTap any dish card below or tell me which one you'd like to order!",
                     trace,
                     False,
@@ -894,18 +947,38 @@ class GenieAgent:
             )
             rests = search_res.get("restaurants", [])
             if not rests:
+                conflict = _detect_diet_conflict(user.diet, low)
+                if conflict:
+                    alt_res = await self._call_tool(
+                        user.id,
+                        "search_restaurants",
+                        {"max_price": parsed["max_total"], "limit": 4},
+                        trace,
+                    )
+                    alt_names = ", ".join(f"{r['name']} ({r['cuisine']})" for r in (alt_res.get("restaurants") or [])[:3])
+                    return (
+                        f"🥗 **Diet Guardrail:** Your profile is set to **{user.diet}**, which restricts **{conflict}** items.\n"
+                        + (f"Safe **{user.diet}** options open right now in {user.city}: {alt_names}.\n" if alt_names else "")
+                        + "_Tip: Update Diet in your Profile settings if ordering non-compliant items for friends or family._",
+                        trace,
+                        False,
+                        False,
+                    )
                 return f"No matching open restaurants found in {user.city} for your filters.", trace, False, False
 
             # Pick 2-3 dishes across different restaurants directly from sample_dishes (fast!)
             picks: list[str] = []
+            picked_veg_types: list[str] = []
             seen_ids: set[str] = set()
             for r in rests[:4]:
                 sd_list = r.get("sample_dishes") or []
                 if sd_list:
                     d0 = sd_list[0]
                     seen_ids.add(d0["id"])
+                    picked_veg_types.append(d0["veg_type"])
+                    tag = "JAIN • VEG" if user.diet == "jain" else d0["veg_type"].upper()
                     picks.append(
-                        f"• **{d0['name']}** (`{d0['id']}`) at **{r['name']}** — ₹{d0['price']} • {d0['veg_type'].upper()} • Spice {d0['spice_level']}/5 • ETA ~{d0['eta_minutes']} min"
+                        f"• **{d0['name']}** (`{d0['id']}`) at **{r['name']}** — ₹{d0['price']} • {tag} • Spice {d0['spice_level']}/5 • ETA ~{d0['eta_minutes']} min"
                     )
                 if len(picks) >= 3:
                     break
@@ -916,8 +989,10 @@ class GenieAgent:
                         if sd["id"] in seen_ids:
                             continue
                         seen_ids.add(sd["id"])
+                        picked_veg_types.append(sd["veg_type"])
+                        tag = "JAIN • VEG" if user.diet == "jain" else sd["veg_type"].upper()
                         picks.append(
-                            f"• **{sd['name']}** (`{sd['id']}`) at **{r['name']}** — ₹{sd['price']} • {sd['veg_type'].upper()} • Spice {sd['spice_level']}/5 • ETA ~{sd['eta_minutes']} min"
+                            f"• **{sd['name']}** (`{sd['id']}`) at **{r['name']}** — ₹{sd['price']} • {tag} • Spice {sd['spice_level']}/5 • ETA ~{sd['eta_minutes']} min"
                         )
                         if len(picks) >= 3:
                             break
@@ -932,20 +1007,18 @@ class GenieAgent:
                     trace,
                 )
                 for d in (menu_res.get("dishes") or [])[:3]:
+                    picked_veg_types.append(d["veg_type"])
+                    tag = "JAIN • VEG" if user.diet == "jain" else d["veg_type"].upper()
                     picks.append(
-                        f"• **{d['name']}** (`{d['id']}`) at **{rests[0]['name']}** — ₹{d['price']} • {d['veg_type'].upper()} • Spice {d['spice_level']}/5"
+                        f"• **{d['name']}** (`{d['id']}`) at **{rests[0]['name']}** — ₹{d['price']} • {tag} • Spice {d['spice_level']}/5"
                     )
 
-            veg_notice = ""
-            if user.diet == "nonveg" and any(
-                (r.get("sample_dishes") or [{}])[0].get("veg_type") == "veg" for r in rests[:3]
-            ):
-                veg_notice = "\n_Note: Your profile is Non-Veg — showing **Veg** options matching your request (each item is tagged VEG/NONVEG so you can pick what you prefer)._"
+            diet_notice = _format_diet_notice(user.diet, picked_veg_types)
 
             return (
                 f"🍽️ **Open Safe Restaurants & Options in {user.city}** ({len(picks)} picks for {user.diet}, no {', '.join(user.allergens or []) or 'allergens'}):\n"
                 + "\n".join(picks)
-                + veg_notice
+                + diet_notice
                 + "\n\nWhich one would you like to pick? Tell me the dish or restaurant name (e.g. *\"order the first one\"*).",
                 trace,
                 False,
@@ -1172,6 +1245,16 @@ class GenieAgent:
                         False,
                         False,
                     )
+                diet_conflict = _detect_diet_conflict(effective_diet, positive_text)
+                if not restaurants and diet_conflict:
+                    return (
+                        f"🥗 **Diet Guardrail:** I cannot order that because your **{effective_diet}** profile restricts **{diet_conflict}** items.\n"
+                        + (f"Safe **{effective_diet}** alternatives open right now in {user.city}: {alt_names}.\n" if alt_names else "")
+                        + "_Tip: Update Diet in your Profile settings if ordering for friends/family with different preferences._",
+                        trace,
+                        False,
+                        False,
+                    )
                 if parsed["dish_query"] and " " in parsed["dish_query"]:
                     root_kw = parsed["dish_query"].split()[0]
                     broad_res = await self._call_tool(
@@ -1340,8 +1423,10 @@ class GenieAgent:
             "Weather craving guide (use real matching dishes from search_restaurants): Rainy/Monsoon → Vada Pav, Pav Bhaji, Millet Khichdi, Medu Vada, Chilli Paneer; Cold/Winter → Aloo Paratha, Dal Makhani, Paneer Butter Masala, Biryani, Gulab Jamun; Hot/Summer → Fruit Custard, Rasmalai, Quinoa Salad, Sprouts Chaat, Lemon Rice.\n"
             f"Past orders (for preference memory): {past_summary}.\n\n"
             "DIET MEANING & PREFERENCES (CRITICAL):\n"
-            "- 'nonveg' means NO dietary restriction: the user can eat veg, egg, AND nonveg items. For general 'nonveg' requests/recommendations, prioritize NONVEG dishes first. If a 'nonveg' user asks specifically for a veg item (e.g. 'paneer', 'dosa', 'veg biryani'), gladly show those Veg dishes AND explicitly mention in your reply that it is a **Veg** item (while their Non-Veg profile allows it).\n"
-            "- 'eggetarian' allows veg + egg. 'veg' allows ONLY veg. 'jain' allows ONLY jain_friendly veg.\n\n"
+            "- 'nonveg': allows veg, egg, AND nonveg items. For general requests/recommendations, prioritize NONVEG dishes first. If the user asks specifically for a veg or egg item (e.g. 'paneer', 'dosa', 'egg biryani'), gladly show those items AND explicitly state they are Veg/Egg items (compatible with their Non-Veg profile).\n"
+            "- 'eggetarian': allows egg AND veg items (blocks nonveg). For general requests/recommendations, prioritize EGG dishes first. If the user asks specifically for a veg item (e.g. 'paneer', 'dosa'), gladly show those Veg dishes AND explicitly state they are **Veg** items (compatible with their Eggetarian profile). Refuse nonveg requests with safe egg/veg alternatives.\n"
+            "- 'veg': strictly vegetarian only (blocks egg and nonveg). Tag items VEG and refuse any egg/nonveg item, offering safe Veg alternatives.\n"
+            "- 'jain': strictly jain_friendly vegetarian only (blocks nonveg, egg, and non-Jain items). Tag items JAIN • VEG and refuse non-Jain/egg/nonveg requests with safe Jain alternatives.\n\n"
             "STRICT RULES:\n"
             "1. Always use the provided MCP tools to search restaurants, read menus, manage the cart, preview, and place orders.\n"
             "2. For `search_restaurants`, pass only concrete dish/restaurant names in `query` (e.g. 'biryani', 'dosa', 'ice cream') or omit `query` for open-ended requests ('something spicy under 300'). Never pass diet/spice adjectives like 'veg' or 'spicy' in `query`; use `min_spice`/`max_spice`, `max_price`, `max_eta_minutes` instead.\n"

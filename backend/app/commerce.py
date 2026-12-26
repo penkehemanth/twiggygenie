@@ -235,11 +235,17 @@ def search_restaurants_service(
             r_out = _format_restaurant(rest, user, min_prep, matching_dish_count=len(filtered_dishes))
             if r_out.eta_minutes > max_eta_minutes:
                 continue
-        prefer_nonveg = (user.diet == "nonveg" and "veg" not in q_lower and "jain" not in q_lower and "paneer" not in q_lower)
+        def _sample_diet_priority(d: Dish) -> int:
+            if user.diet == "nonveg" and not any(kw in q_lower for kw in ("veg", "jain", "paneer", "egg")):
+                return 2 if d.veg_type == "nonveg" else (1 if d.veg_type == "egg" else 0)
+            if user.diet == "eggetarian" and not any(kw in q_lower for kw in ("veg", "jain", "paneer")):
+                return 1 if d.veg_type == "egg" else 0
+            return 0
+
         top_samples = sorted(
             filtered_dishes,
             key=lambda d: (
-                1 if (prefer_nonveg and d.veg_type == "nonveg") else 0,
+                _sample_diet_priority(d),
                 d.rating,
                 -d.price,
             ),
@@ -1168,8 +1174,8 @@ def get_weather_aware_recommendations(
             diet_pref = 2 if d.veg_type == "nonveg" else (1 if d.veg_type == "egg" else 0)
         elif user.diet == "eggetarian":
             diet_pref = 1 if d.veg_type == "egg" else 0
-        # For general weather/meal picks on nonveg profiles, prefer nonveg dishes unless a specific weather craving keyword matched strongly
-        if user.diet == "nonveg" and weather_mode != "rain":
+        # For general weather/meal picks on nonveg/eggetarian profiles, prefer profile's primary category (nonveg/egg) unless rainy craving mode
+        if user.diet in {"nonveg", "eggetarian"} and weather_mode != "rain":
             return (diet_pref, kw_score, cui_score, d.rating)
         return (kw_score, diet_pref, cui_score, d.rating)
 

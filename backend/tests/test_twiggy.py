@@ -1737,6 +1737,53 @@ def test_predeploy_aliases_and_mcp_cors(client):
     assert "rainy" in rain_data["reply"].lower()
     assert client.get("/api/cart", headers=headers).json()["items"] == []
 
+    # Verify all 4 diet profiles (eggetarian, jain, veg) have symmetric prioritization & explicit notices
+    egg_tok = client.post(
+        "/api/eval/token",
+        json={"diet": "eggetarian", "allergens": [], "city": "Bengaluru", "budget": 600},
+    ).json()["token"]
+    egg_h = {"Authorization": f"Bearer {egg_tok}"}
+    egg_rec = client.post(
+        "/api/chat",
+        headers=egg_h,
+        json={"message": "what do you recommend for me", "session_id": "egg_rec_test"},
+    ).json()
+    assert "egg" in egg_rec["reply"].lower()
+    assert egg_rec["requires_confirmation"] is False
+
+    egg_veg_browse = client.post(
+        "/api/chat",
+        headers=egg_h,
+        json={"message": "paneer", "session_id": "egg_veg_test"},
+    ).json()
+    assert "paneer" in egg_veg_browse["reply"].lower()
+    assert "eggetarian" in egg_veg_browse["reply"].lower()
+    assert "note:" in egg_veg_browse["reply"].lower()
+
+    jain_tok = client.post(
+        "/api/eval/token",
+        json={"diet": "jain", "allergens": [], "city": "Bengaluru", "budget": 600},
+    ).json()["token"]
+    jain_h = {"Authorization": f"Bearer {jain_tok}"}
+    jain_rec = client.post(
+        "/api/chat",
+        headers=jain_h,
+        json={"message": "what do you recommend", "session_id": "jain_rec_test"},
+    ).json()
+    assert "jain" in jain_rec["reply"].lower()
+    assert "nonveg" not in jain_rec["reply"].lower()
+    assert client.get("/api/cart", headers=jain_h).json()["items"] == []
+
+    # Veg user requesting chicken biryani gets Diet Guardrail + safe alternatives + profile switch tip
+    veg_conflict = client.post(
+        "/api/chat",
+        headers=headers,
+        json={"message": "order chicken biryani", "session_id": "veg_conflict_test"},
+    ).json()
+    assert "diet guardrail" in veg_conflict["reply"].lower()
+    assert veg_conflict["requires_confirmation"] is False
+    assert client.get("/api/cart", headers=headers).json()["items"] == []
+
 
 
 
