@@ -1,0 +1,259 @@
+@import "tailwindcss";
+
+/* ============================================================================
+   CLASSIC EDITORIAL: Warm Zomato-Inspired Crimson & Ivory Light UI
+   ============================================================================ */
+:root,
+[data-theme="classic"] {
+  --tg-bg: #fffaf8;
+  --tg-card: #ffffff;
+  --tg-card-alt: #fff3f0;
+  --tg-border: rgba(226, 55, 68, 0.16);
+  --tg-border-soft: rgba(15, 23, 42, 0.07);
+  --tg-ink: #181113;
+  --tg-ink-muted: #5c4d50;
+  --tg-ink-subtle: #968386;
+  --tg-accent: linear-gradient(135deg, #e23744 0%, #f97316 100%);
+  --tg-accent-solid: #e23744;
+  --tg-accent-hover: linear-gradient(135deg, #d62839 0%, #ea580c 100%);
+  --tg-accent-ink: #ffffff;
+  --tg-accent-soft: rgba(226, 55, 68, 0.11);
+  --tg-accent-soft-ink: #c81e2d;
+  --tg-user-bubble: linear-gradient(135deg, #e23744 0%, #f97316 100%);
+  --tg-user-bubble-ink: #ffffff;
+  --tg-font-body: "Manrope", Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --tg-font-display: "Instrument Serif", "Manrope", Georgia, serif;
+  --tg-glow:
+    radial-gradient(ellipse 75% 45% at 18% 0%, rgba(226, 55, 68, 0.09), transparent 62%),
+    radial-gradient(ellipse 65% 42% at 85% 12%, rgba(249, 115, 22, 0.07), transparent 58%);
+  --tg-shadow: 0 14px 36px -14px rgba(226, 55, 68, 0.16), 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+/* ============================================================================
+   CRIMSON FLAME: Deep Noir Stage + Crimson Red & Warm Orange Glow (No Orbs)
+   ============================================================================ */
+[data-theme="crimson"] {
+  --tg-bg: #0c0607;
+  --tg-card: rgba(23, 11, 14, 0.92);
+  --tg-card-alt: rgba(34, 15, 19, 0.94);
+  --tg-border: rgba(249, 115, 22, 0.22);
+  --tg-border-soft: rgba(255, 235, 232, 0.09);
+  --tg-ink: #fff6f4;
+  --tg-ink-muted: rgba(255, 230, 226, 0.78);
+  --tg-ink-subtle: rgba(255, 215, 210, 0.52);
+  --tg-accent: linear-gradient(135deg, #e23744 0%, #f97316 100%);
+  --tg-accent-solid: #e23744;
+  --tg-accent-hover: linear-gradient(135deg, #f43f5e 0%, #fb923c 100%);
+  --tg-accent-ink: #ffffff;
+  --tg-accent-soft: rgba(226, 55, 68, 0.16);
+  --tg-accent-soft-ink: #fda4af;
+  --tg-user-bubble: linear-gradient(135deg, #e23744 0%, #f97316 100%);
+  --tg-user-bubble-ink: #ffffff;
+  --tg-font-body: "Manrope", Inter, ui-sans-serif, system-ui, sans-serif;
+  --tg-font-display: "Instrument Serif", "Manrope", Georgia, serif;
+  --tg-glow:
+    radial-gradient(ellipse 80% 50% at 24% -6%, rgba(226, 55, 68, 0.22), transparent 64%),
+    radial-gradient(ellipse 65% 45% at 84% 12%, rgba(249, 115, 22, 0.15), transparent 60%);
+  --tg-shadow: 0 22px 54px -20px rgba(226, 55, 68, 0.28), inset 0 1px 0 rgba(255, 245, 243, 0.06);
+}
+
+.tg-shell {
+  background-color: var(--tg-bg);
+  background-image: var(--tg-glow);
+  color: var(--tg-ink);
+  font-family: var(--tg-font-body);
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+.tg-card {
+  background-color: var(--tg-card);
+  border-color: var(--tg-border);
+  box-shadow: var(--tg-shadow);
+  backdrop-filter: blur(14px);
+  transition: background-color 0.25s ease, border-color 0.25s ease;
+}
+
+.tg-card-alt {
+  background-color: var(--tg-card-alt);
+  border-color: var(--tg-border);
+}
+
+.tg-border-soft {
+  border-color: var(--tg-border-soft);
+}
+
+.tg-display {
+  font-family: var(--tg-font-display);
+}
+
+[data-theme="crimson"] .tg-display-editorial,
+[data-theme="classic"] .tg-display-editorial {
+  font-family: "Instrument Serif", Georgia, serif;
+  letter-spacing: -0.02em;
+}
+
+.tg-glass-nav {
+  background: rgba(18, 9, 11, 0.82);
+  backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(249, 115, 22, 0.22);
+  box-shadow: 0 18px 45px -18px rgba(225, 29, 72, 0.28);
+}
+
+[data-theme="classic"] .tg-glass-nav {
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(226, 55, 68, 0.16);
+  box-shadow: 0 12px 32px -16px rgba(226, 55, 68, 0.18);
+}
+
+.tg-drawer {
+  backdrop-filter: blur(26px) saturate(170%);
+  box-shadow: -24px 0 60px -15px rgba(0, 0, 0, 0.8);
+}
+
+.tg-eyebrow {
+  font-family: "Manrope", Inter, sans-serif;
+  font-weight: 600;
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--tg-accent-solid, var(--tg-accent));
+}
+
+.tg-muted {
+  color: var(--tg-ink-muted);
+}
+
+.tg-subtle {
+  color: var(--tg-ink-subtle);
+}
+
+.tg-btn-accent {
+  background: var(--tg-accent);
+  color: var(--tg-accent-ink);
+  transition: transform 0.18s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+.tg-btn-accent:hover:not(:disabled) {
+  background: var(--tg-accent-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px -6px rgba(225, 29, 72, 0.45);
+}
+
+.tg-pill-accent {
+  background: var(--tg-accent-soft);
+  color: var(--tg-accent-soft-ink);
+}
+
+.tg-user-msg {
+  background: var(--tg-user-bubble);
+  color: var(--tg-user-bubble-ink);
+}
+
+.tg-input {
+  background-color: var(--tg-card);
+  border-color: var(--tg-border);
+  color: var(--tg-ink);
+}
+.tg-input::placeholder {
+  color: var(--tg-ink-subtle);
+}
+
+/* ============================================================================
+   Smooth Entrance, Voice Equalizer & Glow Borders (No 3D tilt)
+   ============================================================================ */
+@keyframes tgRise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tg-rise {
+  animation: tgRise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes tgPulseGlow {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.95;
+  }
+}
+
+.tg-orb-pulse {
+  animation: tgPulseGlow 3.2s ease-in-out infinite;
+}
+
+@keyframes tgWaveBar {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.tg-wave-bar {
+  transform-origin: center;
+  animation: tgWaveBar 0.8s ease-in-out infinite;
+}
+
+/* Cursor-reactive spotlight backdrop */
+[data-theme="crimson"] .tg-stage-spotlight,
+[data-theme="classic"] .tg-stage-spotlight {
+  background-image: radial-gradient(
+    440px circle at var(--mx, 50%) var(--my, 35%),
+    var(--tg-accent-soft),
+    transparent 65%
+  );
+}
+
+/* Dual-layer gradient border & blurred halo */
+[data-theme="crimson"] .tg-ms-card {
+  border: 1.5px solid transparent !important;
+  background:
+    linear-gradient(#170b0e, #170b0e) padding-box,
+    var(--tg-ms-grad, linear-gradient(137deg, #e23744 0%, #fb7185 45%, #f97316 100%)) border-box !important;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
+}
+[data-theme="crimson"] .tg-ms-card:hover {
+  transform: translateY(-2px);
+}
+
+[data-theme="classic"] .tg-ms-card {
+  border: 1.5px solid transparent !important;
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    var(--tg-ms-grad, linear-gradient(137deg, #e23744 0%, #fb7185 45%, #f97316 100%)) border-box !important;
+  box-shadow: 0 10px 26px -14px rgba(226, 55, 68, 0.2);
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
+}
+[data-theme="classic"] .tg-ms-card:hover {
+  transform: translateY(-2px);
+}
+
+.tg-ms-halo {
+  filter: blur(28px);
+  opacity: 0.25;
+  transition: opacity 0.3s ease;
+}
+.group:hover .tg-ms-halo {
+  opacity: 0.55;
+}
+[data-theme="classic"] .tg-ms-halo {
+  opacity: 0.14;
+}
+
+/* Composer glow ring */
+[data-theme="crimson"] .tg-composer:focus-within,
+[data-theme="classic"] .tg-composer:focus-within {
+  border-color: rgba(226, 55, 68, 0.65);
+  box-shadow: 0 0 0 3px rgba(226, 55, 68, 0.14), 0 12px 30px -12px rgba(249, 115, 22, 0.25);
+}

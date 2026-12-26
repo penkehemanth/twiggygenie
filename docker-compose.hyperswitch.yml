@@ -1,0 +1,54 @@
+# Self-hosted Juspay Hyperswitch stack for Twiggy Genie (0% SaaS markup orchestration)
+# Usage:
+#   docker compose -f docker-compose.hyperswitch.yml up -d
+# Then set HYPERSWITCH_BASE_URL=http://127.0.0.1:8080 and HYPERSWITCH_API_KEY=... in .env
+
+services:
+  hyperswitch-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: hyperswitch
+      POSTGRES_PASSWORD: hyperswitch_local_pw
+      POSTGRES_DB: hyperswitch_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - hyperswitch_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hyperswitch -d hyperswitch_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  hyperswitch-redis:
+    image: redis:7-alpine
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  hyperswitch-server:
+    image: juspaydotin/hyperswitch-router:latest
+    depends_on:
+      hyperswitch-db:
+        condition: service_healthy
+      hyperswitch-redis:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      ROUTER__DATABASE__HOST: hyperswitch-db
+      ROUTER__DATABASE__PORT: 5432
+      ROUTER__DATABASE__USERNAME: hyperswitch
+      ROUTER__DATABASE__PASSWORD: hyperswitch_local_pw
+      ROUTER__DATABASE__DBNAME: hyperswitch_db
+      ROUTER__REDIS__HOST: hyperswitch-redis
+      ROUTER__REDIS__PORT: 6379
+      ROUTER__SERVER__HOST: 0.0.0.0
+      ROUTER__SERVER__PORT: 8080
+
+volumes:
+  hyperswitch_pg_data:
