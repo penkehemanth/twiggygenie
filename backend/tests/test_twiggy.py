@@ -1693,6 +1693,22 @@ def test_predeploy_aliases_and_mcp_cors(client):
     assert "not" in ice_low or "isn't" in ice_low
     assert client.get("/api/cart", headers=nonveg_h).json()["items"] == []
 
+    # Confirm bare dish name shows 2-3 options across restaurants WITHOUT adding to cart or asking yes/no
+    browse_res = client.post(
+        "/api/chat",
+        headers=nonveg_h,
+        json={"message": "paneer", "session_id": "browse_item_test"},
+    )
+    assert browse_res.status_code == 200
+    b_data = browse_res.json()
+    assert b_data["requires_confirmation"] is False
+    assert "paneer" in b_data["reply"].lower()
+    assert client.get("/api/cart", headers=nonveg_h).json()["items"] == []
+    rests_with_samples = client.get("/api/restaurants?q=paneer&limit=5", headers=nonveg_h).json()
+    assert len(rests_with_samples) >= 2
+    assert len(rests_with_samples[0].get("sample_dishes", [])) >= 1
+
+
 
 
 

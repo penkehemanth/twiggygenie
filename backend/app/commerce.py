@@ -35,6 +35,7 @@ from .schemas import (
     OrderOut,
     OrderPreviewOut,
     RestaurantOut,
+    SampleDishOut,
 )
 
 
@@ -231,6 +232,19 @@ def search_restaurants_service(
             r_out = _format_restaurant(rest, user, min_prep, matching_dish_count=len(filtered_dishes))
             if r_out.eta_minutes > max_eta_minutes:
                 continue
+        top_samples = sorted(filtered_dishes, key=lambda d: (-d.rating, d.price))[:2]
+        r_out.sample_dishes = [
+            SampleDishOut(
+                id=d.id,
+                name=d.name,
+                veg_type=d.veg_type,
+                spice_level=d.spice_level,
+                price=d.price,
+                eta_minutes=calculate_eta_minutes(rest.lat, rest.lng, user.lat, user.lng, d.prep_minutes),
+                rating=d.rating,
+            )
+            for d in top_samples
+        ]
         results.append(r_out)
 
     results.sort(key=lambda r: (-r.rating, r.eta_minutes))

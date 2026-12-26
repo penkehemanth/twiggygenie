@@ -818,7 +818,7 @@ export function ChatPanel({
       </div>
 
       {/* Confirmation Banner */}
-      {lastAssistant?.requires_confirmation && !streaming && (
+      {lastAssistant?.requires_confirmation && !lastAssistant?.liveOrderId && !streaming && (
         <div className="border-t border-amber-400/30 bg-amber-500/10 px-5 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs text-amber-400">
             <AlertTriangle className="h-4 w-4 shrink-0" />

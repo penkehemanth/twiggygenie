@@ -564,7 +564,9 @@ export default function App() {
                 className="tg-card-alt inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium hover:opacity-85"
               >
                 <UserIcon className="h-3.5 w-3.5" style={{ color: 'var(--tg-accent)' }} />
-                {user ? `${user.name.split(' ')[0]} • ${orders.length}` : 'Sign In'}
+                {user
+                  ? `${user.name.startsWith('Eval') ? 'Profile' : user.name.split(' ')[0]} • ${orders.length}`
+                  : 'Sign In'}
               </button>
               <button
                 onClick={() => setDrawer(drawer === 'cart' ? null : 'cart')}
@@ -807,18 +809,12 @@ export default function App() {
             <div className="fixed inset-0 z-40 flex justify-end bg-black/55 backdrop-blur-xs">
               <div className="flex-1" onClick={() => setDrawer(null)} />
               <div className="tg-drawer relative h-full w-full max-w-md p-3">
-                <button
-                  onClick={() => setDrawer(null)}
-                  className="tg-card-alt absolute top-5 right-5 z-50 rounded-full border p-1.5 hover:opacity-80"
-                  aria-label="Close drawer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
                 {drawer === 'account' ? (
                   <AuthSidebar
                     token={token}
                     user={user}
                     orders={orders}
+                    onCloseDrawer={() => setDrawer(null)}
                     onAuthSuccess={(t, u) => {
                       handleAuthSuccess(t, u)
                       setDrawer(null)
@@ -844,6 +840,7 @@ export default function App() {
                   <CartPanel
                     cart={cart}
                     busy={cartBusy}
+                    onCloseDrawer={() => setDrawer(null)}
                     deliveryAddress={user ? `${user.address}, ${user.city}` : null}
                     onChangeLocation={() => {
                       setDrawer(null)

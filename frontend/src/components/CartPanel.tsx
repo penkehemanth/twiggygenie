@@ -1,4 +1,4 @@
-import { AlertTriangle, Clock, CreditCard, MapPin, Minus, Plus, ShieldCheck, ShoppingBag, Trash2 } from 'lucide-react'
+import { AlertTriangle, Clock, CreditCard, MapPin, Minus, Plus, ShieldCheck, ShoppingBag, Trash2, X } from 'lucide-react'
 import type { Cart, PaymentMethod } from '../types'
 import { VegMark, getDishImage } from './FoodVisuals'
 
@@ -13,6 +13,7 @@ interface Props {
   onClear: () => void
   onQuickPreviewOrder: () => void
   onDirectCheckout: () => void
+  onCloseDrawer?: () => void
 }
 
 const PAYMENT_OPTIONS: { id: PaymentMethod; label: string }[] = [
@@ -33,6 +34,7 @@ export function CartPanel({
   onClear,
   onQuickPreviewOrder,
   onDirectCheckout,
+  onCloseDrawer,
 }: Props) {
   const items = cart?.items ?? []
 
@@ -50,16 +52,29 @@ export function CartPanel({
             </p>
           </div>
         </div>
-        {items.length > 0 && (
-          <button
-            onClick={onClear}
-            disabled={busy}
-            className="tg-muted inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium hover:text-rose-500 disabled:opacity-50"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Clear
-          </button>
-        )}
+        <div className="flex items-center gap-1.5">
+          {items.length > 0 && (
+            <button
+              onClick={onClear}
+              disabled={busy}
+              className="tg-muted inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium hover:text-rose-500 disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Clear
+            </button>
+          )}
+          {onCloseDrawer && (
+            <button
+              type="button"
+              onClick={onCloseDrawer}
+              title="Close cart"
+              aria-label="Close drawer"
+              className="tg-card-alt rounded-lg border p-1.5 hover:opacity-80"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">

@@ -89,6 +89,16 @@ class AuthResponse(BaseModel):
     user: ProfileResponse
 
 
+class SampleDishOut(BaseModel):
+    id: str
+    name: str
+    veg_type: str
+    spice_level: int
+    price: int
+    eta_minutes: int
+    rating: float
+
+
 class RestaurantOut(BaseModel):
     id: str
     name: str
@@ -104,6 +114,7 @@ class RestaurantOut(BaseModel):
     eta_minutes: int
     distance_km: float
     matching_dish_count: int = 0
+    sample_dishes: list[SampleDishOut] = Field(default_factory=list)
 
 
 class DishOut(BaseModel):
