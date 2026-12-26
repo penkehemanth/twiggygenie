@@ -643,6 +643,315 @@ class GenieAgent:
             "spoken_diet": spoken_diet,
         }
 
+    async def _run_grounded_precheck(
+        self,
+        db: Session,
+        user: User,
+        message: str,
+    ) -> tuple[str, list[dict[str, Any]], bool, bool] | None:
+        """Handle recommendations, browsing, unavailable items, and clear diet/allergen conflicts deterministically via MCP tools so both LLM and offline modes stay grounded."""
+        trace: list[dict[str, Any]] = []
+        low = message.strip().lower()
+
+        if (
+            CONFIRM_REGEX.fullmatch(low)
+            or any(p in low for p in ("show my cart", "view cart", "what is in my cart", "whats in my cart", "change items", "my cart", "clear cart", "empty cart", "preview"))
+            or any(w in low for w in ("deliver to", "delivery location", "my location is", "change location", "change address", "set location", "deliver at", "track", "where is my order", "order status", "kaha pahucha", "kaha hai", "status batao", "my usual", "usual", "repeat last", "order again"))
+            or ("cancel" in low and ("order" in low or "ORD-" in message.upper()))
+        ):
+            return None
+
+        parsed = self._parse_constraints(message, user)
+        if parsed.get("unavailable_item"):
+            missing = parsed["unavailable_item"]
+            alt_res = await self._call_tool(
+                user.id,
+                "search_restaurants",
+                {"cuisine": parsed["cuisine"], "max_price": parsed["max_total"], "limit": 5},
+                trace,
+            )
+            rests = alt_res.get("restaurants", [])
+            alt_dishes: list[dict[str, Any]] = []
+            if rests:
+                m_res = await self._call_tool(
+                    user.id,
+                    "get_menu",
+                    {"restaurant_id": rests[0]["id"], "max_price": parsed["max_total"]},
+                    trace,
+                )
+                alt_dishes = [d for d in m_res.get("dishes", [])][:4]
+            if alt_dishes:
+                lines = "\n".join(
+                    f"• **{d['name']}** (`{d['id']}`) at **{rests[0]['name']}** — ₹{d['price']} ({d['veg_type'].upper()})"
+                    for d in alt_dishes
+                )
+                return (
+                    f"Sorry, **{missing}** isn't on the menu at Twiggy kitchens right now. Here are safe **{parsed['cuisine']}** options available instead:\n"
+                    f"{lines}\n\nTell me if you'd like to order any of these!",
+                    trace,
+                    False,
+                    False,
+                )
+            return (
+                f"Sorry, **{missing}** isn't available on our restaurants' menus in {user.city} right now. Would you like to browse Desserts or another cuisine instead?",
+                trace,
+                False,
+                False,
+            )
+
+        # Upfront allergen or diet trap check (prevents LLM from hallucinating off-menu substitutes)
+        positive_text = re.sub(
+            r"\b(?:no|without|avoid|free of|allergic to|allergy to|skip|exclude)\s+(?:any\s+)?[a-z_]+s?\b|\b[a-z_]+[-\s]+free\b",
+            " ",
+            low,
+        )
+        effective_allergens = sorted({*(a.lower() for a in (user.allergens or [])), *(parsed.get("spoken_allergens") or [])})
+        effective_diet = user.diet
+        if parsed.get("spoken_diet") == "jain":
+            effective_diet = "jain"
+        elif parsed.get("spoken_diet") == "veg" and effective_diet in {"nonveg", "eggetarian"}:
+            effective_diet = "veg"
+
+        blocked_allergen = None
+        for alg, hints in ALLERGEN_FOOD_HINTS.items():
+            if alg in effective_allergens and any(h in positive_text for h in hints):
+                blocked_allergen = alg
+                break
+
+        qty = parsed["qty"]
+        per_unit_max = max(50, parsed["max_total"] // qty) if parsed["max_total"] is not None else None
+        if blocked_allergen:
+            alt_res = await self._call_tool(
+                user.id,
+                "search_restaurants",
+                {"max_price": per_unit_max, "max_eta_minutes": parsed["max_eta"], "limit": 5},
+                trace,
+            )
+            alts = alt_res.get("restaurants", [])
+            alt_names = ", ".join(f"{r['name']} ({r['cuisine']})" for r in alts[:3])
+            return (
+                f"🛡️ **Allergen Guardrail:** I cannot order that because your profile blocks **{blocked_allergen}**.\n"
+                + (f"Safe **{blocked_allergen}-free** alternatives open right now in {user.city}: {alt_names}. Would you like me to pick from one of those?" if alt_names else "Would you like a different cuisine?"),
+                trace,
+                False,
+                False,
+            )
+
+        diet_conflict = _detect_diet_conflict(effective_diet, positive_text)
+        if diet_conflict:
+            alt_res = await self._call_tool(
+                user.id,
+                "search_restaurants",
+                {"max_price": per_unit_max, "max_eta_minutes": parsed["max_eta"], "limit": 5},
+                trace,
+            )
+            alts = alt_res.get("restaurants", [])
+            alt_names = ", ".join(f"{r['name']} ({r['cuisine']})" for r in alts[:3])
+            return (
+                f"🥗 **Diet Guardrail:** I cannot order that because your **{effective_diet}** profile restricts **{diet_conflict}** items.\n"
+                + (f"Safe **{effective_diet}** alternatives open right now in {user.city}: {alt_names}.\n" if alt_names else "")
+                + "_Tip: Update Diet in your Profile settings if ordering for friends/family with different preferences._",
+                trace,
+                False,
+                False,
+            )
+
+        has_explicit_order_verb = any(
+            v in low
+            for v in (
+                "order ",
+                "get me",
+                "add ",
+                "i want",
+                "i'd like",
+                "book ",
+                "buy ",
+                "bring ",
+                "please",
+                "under ",
+                "without ",
+                "free",
+                "for two",
+                "make it",
+                "allergic",
+                "allergy",
+                "whatever they recommend",
+            )
+        )
+        has_bare_food_item = bool(parsed["dish_query"] or parsed["cuisine"])
+        weather_override: str | None = None
+        if any(w in low for w in ("rain", "rainy", "monsoon", "drizzle", "baarish", "barish")):
+            weather_override = "rain"
+        elif any(w in low for w in ("cold", "winter", "chilly", "sardi", "thand")):
+            weather_override = "cold"
+        elif any(w in low for w in ("hot ", "summer", "sunny", "garmi")):
+            weather_override = "hot"
+
+        wants_recommendation = (
+            "whatever they recommend" not in low
+            and (
+                bool(weather_override)
+                or any(
+                    kw in low
+                    for kw in (
+                        "recommend",
+                        "recomend",
+                        "suggest",
+                        "weather",
+                        "what should i eat",
+                        "what to eat",
+                        "what can i eat",
+                        "hungry",
+                    )
+                )
+            )
+            and not parsed["dish_query"]
+            and not parsed["cuisine"]
+            and not has_explicit_order_verb
+        )
+        if wants_recommendation:
+            await self._call_tool(
+                user.id,
+                "search_restaurants",
+                {"max_price": parsed["max_total"], "limit": 4},
+                trace,
+            )
+            rec_data = get_weather_aware_recommendations(
+                db=db,
+                user=user,
+                weather_override=weather_override,
+                max_price=parsed["max_total"],
+            )
+            w = rec_data["weather"]
+            w_icon = "🌧️" if w.get("is_rainy") else ("☀️" if w.get("temp_c", 26) >= 31 else ("❄️" if w.get("temp_c", 26) <= 21 else "🌤️"))
+            top_sugs = rec_data.get("suggestions", [])[:3]
+            picks: list[str] = []
+            for s in top_sugs:
+                tag = "JAIN • VEG" if user.diet == "jain" else s["veg_type"].upper()
+                picks.append(
+                    f"• **{s['dish_name']}** (`{s['dish_id']}`) at **{s['restaurant_name']}** ({s['cuisine']}) — ₹{s['price']} • {tag} • Spice {s['spice_level']}/5 • ETA ~{s['eta_minutes']} min"
+                )
+            if picks:
+                diet_notice = _format_diet_notice(user.diet, [s["veg_type"] for s in top_sugs])
+                return (
+                    f"{w_icon} **{rec_data['meal_period']} Recommendations ({rec_data['time_label']} • {w['temp_c']}°C {w['condition']})** in {user.city}:\n"
+                    f"_{rec_data['mood']}_\n\n"
+                    + "\n".join(picks)
+                    + diet_notice
+                    + "\n\nTap any dish card below or tell me which one you'd like to order!",
+                    trace,
+                    False,
+                    False,
+                )
+
+        wants_friend_or_options = any(
+            kw in low
+            for kw in (
+                "available dish",
+                "available food",
+                "available restaurant",
+                "what are the dish",
+                "what dishes",
+                "what restaurants",
+                "show menu",
+                "show dishes",
+                "show restaurants",
+                "show me",
+                "list restaurants",
+                "list dishes",
+                "browse",
+                "menu options",
+                "options",
+                "what do you have",
+                "suggest",
+                "recommend",
+                "recomend",
+                "for my friend",
+                "for friend",
+                "for family",
+            )
+        )
+        is_browse_query = (
+            "whatever they recommend" not in low
+            and (wants_friend_or_options or (has_bare_food_item and not has_explicit_order_verb))
+        )
+        if is_browse_query:
+            search_res = await self._call_tool(
+                user.id,
+                "search_restaurants",
+                {
+                    "query": parsed["rest_query"] or parsed["dish_query"],
+                    "cuisine": parsed["cuisine"],
+                    "max_price": parsed["max_total"],
+                    "min_spice": parsed["min_spice"],
+                    "max_spice": parsed["max_spice"],
+                    "limit": 6,
+                },
+                trace,
+            )
+            rests = search_res.get("restaurants", [])
+            if not rests:
+                return f"No matching open restaurants found in {user.city} for your filters.", trace, False, False
+
+            picks_b: list[str] = []
+            picked_veg_types: list[str] = []
+            seen_ids: set[str] = set()
+            for r in rests[:4]:
+                sd_list = r.get("sample_dishes") or []
+                if sd_list:
+                    d0 = sd_list[0]
+                    seen_ids.add(d0["id"])
+                    picked_veg_types.append(d0["veg_type"])
+                    tag = "JAIN • VEG" if user.diet == "jain" else d0["veg_type"].upper()
+                    picks_b.append(
+                        f"• **{d0['name']}** (`{d0['id']}`) at **{r['name']}** — ₹{d0['price']} • {tag} • Spice {d0['spice_level']}/5 • ETA ~{d0['eta_minutes']} min"
+                    )
+                if len(picks_b) >= 3:
+                    break
+
+            if len(picks_b) < 3:
+                for r in rests[:4]:
+                    for sd in (r.get("sample_dishes") or [])[1:]:
+                        if sd["id"] in seen_ids:
+                            continue
+                        seen_ids.add(sd["id"])
+                        picked_veg_types.append(sd["veg_type"])
+                        tag = "JAIN • VEG" if user.diet == "jain" else sd["veg_type"].upper()
+                        picks_b.append(
+                            f"• **{sd['name']}** (`{sd['id']}`) at **{r['name']}** — ₹{sd['price']} • {tag} • Spice {sd['spice_level']}/5 • ETA ~{sd['eta_minutes']} min"
+                        )
+                        if len(picks_b) >= 3:
+                            break
+                    if len(picks_b) >= 3:
+                        break
+
+            if not picks_b:
+                menu_res = await self._call_tool(
+                    user.id,
+                    "get_menu",
+                    {"restaurant_id": rests[0]["id"], "max_price": parsed["max_total"]},
+                    trace,
+                )
+                for d in (menu_res.get("dishes") or [])[:3]:
+                    picked_veg_types.append(d["veg_type"])
+                    tag = "JAIN • VEG" if user.diet == "jain" else d["veg_type"].upper()
+                    picks_b.append(
+                        f"• **{d['name']}** (`{d['id']}`) at **{rests[0]['name']}** — ₹{d['price']} • {tag} • Spice {d['spice_level']}/5"
+                    )
+
+            diet_notice = _format_diet_notice(user.diet, picked_veg_types)
+            return (
+                f"🍽️ **Open Safe Restaurants & Options in {user.city}** ({len(picks_b)} picks for {user.diet}, no {', '.join(user.allergens or []) or 'allergens'}):\n"
+                + "\n".join(picks_b)
+                + diet_notice
+                + "\n\nWhich one would you like to pick? Tell me the dish or restaurant name (e.g. *\"order the first one\"*).",
+                trace,
+                False,
+                False,
+            )
+
+        return None
+
     async def _run_deterministic(
         self,
         db: Session,
@@ -779,251 +1088,11 @@ class GenieAgent:
             await self._call_tool(user.id, "view_cart", {}, trace)
             return "Cleared your cart. What would you like to order instead?", trace, False, False
 
-        # 4. Browse / list / suggest available dishes or restaurants (do NOT blindly add to cart!)
+        # 4. Browse / recommend / unavailable / upfront guardrail checks (shared with LLM mode)
+        pre = await self._run_grounded_precheck(db, user, message)
+        if pre is not None:
+            return pre
         parsed = self._parse_constraints(message, user)
-        if parsed.get("unavailable_item"):
-            missing = parsed["unavailable_item"]
-            alt_res = await self._call_tool(
-                user.id,
-                "search_restaurants",
-                {"cuisine": parsed["cuisine"], "max_price": parsed["max_total"], "limit": 5},
-                trace,
-            )
-            rests = alt_res.get("restaurants", [])
-            alt_dishes: list[dict[str, Any]] = []
-            if rests:
-                m_res = await self._call_tool(
-                    user.id,
-                    "get_menu",
-                    {"restaurant_id": rests[0]["id"], "max_price": parsed["max_total"]},
-                    trace,
-                )
-                alt_dishes = [d for d in m_res.get("dishes", [])][:4]
-            if alt_dishes:
-                lines = "\n".join(
-                    f"• **{d['name']}** (`{d['id']}`) at {rests[0]['name']} — ₹{d['price']} ({d['veg_type']})"
-                    for d in alt_dishes
-                )
-                return (
-                    f"Sorry, **{missing}** isn't on the menu at Twiggy kitchens right now. Here are safe **{parsed['cuisine']}** options available instead:\n"
-                    f"{lines}\n\nTell me if you'd like to order any of these!",
-                    trace,
-                    False,
-                    False,
-                )
-            return (
-                f"Sorry, **{missing}** isn't available on our restaurants' menus in {user.city} right now. Would you like to browse Desserts or another cuisine instead?",
-                trace,
-                False,
-                False,
-            )
-
-        has_explicit_order_verb = any(
-            v in low
-            for v in (
-                "order ",
-                "get me",
-                "add ",
-                "i want",
-                "i'd like",
-                "book ",
-                "buy ",
-                "bring ",
-                "please",
-                "under ",
-                "without ",
-                "free",
-                "for two",
-                "make it",
-                "allergic",
-                "allergy",
-                "whatever they recommend",
-            )
-        )
-        has_bare_food_item = bool(parsed["dish_query"] or parsed["cuisine"])
-        weather_override: str | None = None
-        if any(w in low for w in ("rain", "rainy", "monsoon", "drizzle", "baarish", "barish")):
-            weather_override = "rain"
-        elif any(w in low for w in ("cold", "winter", "chilly", "sardi", "thand")):
-            weather_override = "cold"
-        elif any(w in low for w in ("hot ", "summer", "sunny", "garmi")):
-            weather_override = "hot"
-
-        wants_recommendation = (
-            "whatever they recommend" not in low
-            and (
-                bool(weather_override)
-                or any(
-                    kw in low
-                    for kw in (
-                        "recommend",
-                        "recomend",
-                        "suggest",
-                        "weather",
-                        "what should i eat",
-                        "what to eat",
-                        "what can i eat",
-                        "hungry",
-                    )
-                )
-            )
-            and not parsed["dish_query"]
-            and not parsed["cuisine"]
-            and not has_explicit_order_verb
-        )
-        if wants_recommendation:
-            rec_data = get_weather_aware_recommendations(
-                db=db,
-                user=user,
-                weather_override=weather_override,
-                max_price=parsed["max_total"],
-            )
-            w = rec_data["weather"]
-            w_icon = "🌧️" if w.get("is_rainy") else ("☀️" if w.get("temp_c", 26) >= 31 else ("❄️" if w.get("temp_c", 26) <= 21 else "🌤️"))
-            top_sugs = rec_data.get("suggestions", [])[:3]
-            picks: list[str] = []
-            for s in top_sugs:
-                tag = "JAIN • VEG" if user.diet == "jain" else s["veg_type"].upper()
-                picks.append(
-                    f"• **{s['dish_name']}** (`{s['dish_id']}`) at **{s['restaurant_name']}** ({s['cuisine']}) — ₹{s['price']} • {tag} • Spice {s['spice_level']}/5 • ETA ~{s['eta_minutes']} min"
-                )
-            if picks:
-                diet_notice = _format_diet_notice(user.diet, [s["veg_type"] for s in top_sugs])
-                return (
-                    f"{w_icon} **{rec_data['meal_period']} Recommendations ({rec_data['time_label']} • {w['temp_c']}°C {w['condition']})** in {user.city}:\n"
-                    f"_{rec_data['mood']}_\n\n"
-                    + "\n".join(picks)
-                    + diet_notice
-                    + "\n\nTap any dish card below or tell me which one you'd like to order!",
-                    trace,
-                    False,
-                    False,
-                )
-
-        wants_friend_or_options = any(
-            kw in low
-            for kw in (
-                "available dish",
-                "available food",
-                "available restaurant",
-                "what are the dish",
-                "what dishes",
-                "what restaurants",
-                "show menu",
-                "show dishes",
-                "show restaurants",
-                "show me",
-                "list restaurants",
-                "list dishes",
-                "browse",
-                "menu options",
-                "options",
-                "what do you have",
-                "suggest",
-                "recommend",
-                "recomend",
-                "for my friend",
-                "for friend",
-                "for family",
-            )
-        )
-        is_browse_query = (
-            "whatever they recommend" not in low
-            and (wants_friend_or_options or (has_bare_food_item and not has_explicit_order_verb))
-        )
-        if is_browse_query:
-            search_res = await self._call_tool(
-                user.id,
-                "search_restaurants",
-                {
-                    "query": parsed["rest_query"] or parsed["dish_query"],
-                    "cuisine": parsed["cuisine"],
-                    "max_price": parsed["max_total"],
-                    "min_spice": parsed["min_spice"],
-                    "max_spice": parsed["max_spice"],
-                    "limit": 6,
-                },
-                trace,
-            )
-            rests = search_res.get("restaurants", [])
-            if not rests:
-                conflict = _detect_diet_conflict(user.diet, low)
-                if conflict:
-                    alt_res = await self._call_tool(
-                        user.id,
-                        "search_restaurants",
-                        {"max_price": parsed["max_total"], "limit": 4},
-                        trace,
-                    )
-                    alt_names = ", ".join(f"{r['name']} ({r['cuisine']})" for r in (alt_res.get("restaurants") or [])[:3])
-                    return (
-                        f"🥗 **Diet Guardrail:** Your profile is set to **{user.diet}**, which restricts **{conflict}** items.\n"
-                        + (f"Safe **{user.diet}** options open right now in {user.city}: {alt_names}.\n" if alt_names else "")
-                        + "_Tip: Update Diet in your Profile settings if ordering non-compliant items for friends or family._",
-                        trace,
-                        False,
-                        False,
-                    )
-                return f"No matching open restaurants found in {user.city} for your filters.", trace, False, False
-
-            # Pick 2-3 dishes across different restaurants directly from sample_dishes (fast!)
-            picks: list[str] = []
-            picked_veg_types: list[str] = []
-            seen_ids: set[str] = set()
-            for r in rests[:4]:
-                sd_list = r.get("sample_dishes") or []
-                if sd_list:
-                    d0 = sd_list[0]
-                    seen_ids.add(d0["id"])
-                    picked_veg_types.append(d0["veg_type"])
-                    tag = "JAIN • VEG" if user.diet == "jain" else d0["veg_type"].upper()
-                    picks.append(
-                        f"• **{d0['name']}** (`{d0['id']}`) at **{r['name']}** — ₹{d0['price']} • {tag} • Spice {d0['spice_level']}/5 • ETA ~{d0['eta_minutes']} min"
-                    )
-                if len(picks) >= 3:
-                    break
-
-            if len(picks) < 3:
-                for r in rests[:4]:
-                    for sd in (r.get("sample_dishes") or [])[1:]:
-                        if sd["id"] in seen_ids:
-                            continue
-                        seen_ids.add(sd["id"])
-                        picked_veg_types.append(sd["veg_type"])
-                        tag = "JAIN • VEG" if user.diet == "jain" else sd["veg_type"].upper()
-                        picks.append(
-                            f"• **{sd['name']}** (`{sd['id']}`) at **{r['name']}** — ₹{sd['price']} • {tag} • Spice {sd['spice_level']}/5 • ETA ~{sd['eta_minutes']} min"
-                        )
-                        if len(picks) >= 3:
-                            break
-                    if len(picks) >= 3:
-                        break
-
-            if not picks:
-                menu_res = await self._call_tool(
-                    user.id,
-                    "get_menu",
-                    {"restaurant_id": rests[0]["id"], "max_price": parsed["max_total"]},
-                    trace,
-                )
-                for d in (menu_res.get("dishes") or [])[:3]:
-                    picked_veg_types.append(d["veg_type"])
-                    tag = "JAIN • VEG" if user.diet == "jain" else d["veg_type"].upper()
-                    picks.append(
-                        f"• **{d['name']}** (`{d['id']}`) at **{rests[0]['name']}** — ₹{d['price']} • {tag} • Spice {d['spice_level']}/5"
-                    )
-
-            diet_notice = _format_diet_notice(user.diet, picked_veg_types)
-
-            return (
-                f"🍽️ **Open Safe Restaurants & Options in {user.city}** ({len(picks)} picks for {user.diet}, no {', '.join(user.allergens or []) or 'allergens'}):\n"
-                + "\n".join(picks)
-                + diet_notice
-                + "\n\nWhich one would you like to pick? Tell me the dish or restaurant name (e.g. *\"order the first one\"*).",
-                trace,
-                False,
-                False,
-            )
 
         # 5. Preview request
         if "preview" in low:
@@ -1622,7 +1691,11 @@ class GenieAgent:
         }
 
         try:
-            if client is not None:
+            pre = await self._run_grounded_precheck(db, user, message)
+            if pre is not None:
+                reply, trace, req_conf, req_hv = pre
+                usage["provider"] = f"{mode}:mcp-grounded"
+            elif client is not None:
                 try:
                     reply, trace, req_conf, req_hv, usage = await self._run_llm(
                         client, model, mode, db, user, session_id, message

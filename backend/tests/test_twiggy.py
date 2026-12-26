@@ -1784,6 +1784,46 @@ def test_predeploy_aliases_and_mcp_cors(client):
     assert veg_conflict["requires_confirmation"] is False
     assert client.get("/api/cart", headers=headers).json()["items"] == []
 
+    # Verify LLM-active mode (like Render with GROQ_API_KEY) still hits MCP-grounded precheck cleanly
+    from backend.app import agent as agent_mod
+    orig_resolve = agent_mod.runtime_llm.resolve
+    agent_mod.runtime_llm.resolve = lambda: (object(), "openai/gpt-oss-20b", "groq")  # dummy client triggers LLM branch if not prechecked
+    try:
+        llm_rec = client.post(
+            "/api/chat",
+            headers=nonveg_h,
+            json={"message": "what do you recommend", "session_id": "llm_precheck_rec"},
+        ).json()
+        assert "recommendations" in llm_rec["reply"].lower()
+        assert llm_rec["usage"]["provider"].endswith(":mcp-grounded")
+
+        llm_paneer = client.post(
+            "/api/chat",
+            headers=egg_h,
+            json={"message": "paneer", "session_id": "llm_precheck_paneer"},
+        ).json()
+        assert "paneer" in llm_paneer["reply"].lower()
+        assert "note:" in llm_paneer["reply"].lower()
+        assert llm_paneer["usage"]["provider"].endswith(":mcp-grounded")
+
+        llm_ice = client.post(
+            "/api/chat",
+            headers=nonveg_h,
+            json={"message": "suggest me an ice cream", "session_id": "llm_precheck_ice"},
+        ).json()
+        assert "ice cream" in llm_ice["reply"].lower()
+        assert llm_ice["requires_confirmation"] is False
+
+        llm_veg_guard = client.post(
+            "/api/chat",
+            headers=headers,
+            json={"message": "order chicken biryani", "session_id": "llm_precheck_guard"},
+        ).json()
+        assert "diet guardrail" in llm_veg_guard["reply"].lower()
+        assert client.get("/api/cart", headers=headers).json()["items"] == []
+    finally:
+        agent_mod.runtime_llm.resolve = orig_resolve
+
 
 
 
