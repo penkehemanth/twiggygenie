@@ -9,6 +9,24 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for system design and guardrail details.
 
 ---
 
+## Feature Status
+
+| Requirement | Component | Status | Notes |
+| :--- | :--- | :--- | :--- |
+| **M1** | Auth & Profile | Complete | CAPTCHA signup/login, `/api/profile`, diet (`veg`, `jain`, `eggetarian`, `nonveg`), allergens, city, budget |
+| **M2** | Commerce API | Complete | 120 restaurants, 3,000 dishes, Haversine+prep ETA, closed-restaurant blocking, 5-state order simulator |
+| **M3** | MCP Server (`/mcp`) | Complete | Streamable HTTP, per-user Bearer auth, all 8 typed tools, code-enforced `confirmation_id` |
+| **M4** | Genie Web Agent | Complete | Multi-turn cart edits, single clarifying question when ambiguous, preview before `yes` confirmation |
+| **M5** | Code Guardrails | Complete | Diet, plural/alias allergens, `> ₹2,000` double confirm, restaurant injection sanitization |
+| **M6** | Evals (`evals/run_evals.py`) | Complete | `40 / 40` intents passing (`100.0%`), `0` constraint violations |
+| **G1** | Streaming & Tool Trace | Complete | SSE `/api/chat/stream` with inline MCP tool traces & compact mobile dish photo cards |
+| **G2** | Preference Memory | Complete | Recalls past orders (`"my usual"`) |
+| **G3** | Live Tracking Telemetry | Complete | 4-stage ETA + Kalman GPS smoothing pushed over `/api/orders/stream` |
+| **Bonus** | Voice, Hinglish, Group Orders, Time/Weather | Complete | `en-IN` speech in/out, Hinglish NLU, `/?group=` shareable links, IST meal + Open-Meteo weather picks |
+| **Portals** | Partner KDS, Rider, Ops & Hyperswitch | Complete | `?view=partner`, `?view=rider`, `?view=ops`, 0%-MDR UPI sandbox/live Hyperswitch orchestration |
+
+---
+
 ## Features Implemented
 
 ### Core Requirements (M1–M6)
@@ -142,9 +160,29 @@ python evals/run_evals.py
 | Intents Evaluated | `40 / 40` |
 | Task Success Rate | `100.0%` (`40 / 40` passed) |
 | Constraint Violations (Diet / Allergen / Budget / Injection / Confirm Gate) | `0` |
-| Average MCP Tool Calls / Turn | `2.85` |
-| Average End-to-End Latency | `~566 ms` |
+| Average MCP Tool Calls / Turn | `2.58` |
+| Average End-to-End Latency | `~779 ms` |
 | Estimated LLM Token Cost | `$0.00` *(set `GROQ_API_KEY` or `GEMINI_API_KEY` in `.env` to run with a cloud LLM)* |
+
+---
+
+## Test Logins & Multi-Portal Access
+
+- **Incognito / Instant Demo Mode (Customer App):** Click **Profile** → **Quick Demo** on the home page (uses `POST /api/eval/token` to mint an isolated per-user session immediately, no prior signup needed) or create a custom customer account with the built-in CAPTCHA-protected signup form.
+- **Role Portals** *(passcodes configured via `PARTNER_PASSCODE`, `RIDER_PASSCODE`, `OPS_PASSCODE` in `.env`; local defaults in `.env.example`)*:
+  - **Restaurant Partner KDS:** `/?view=partner` (e.g., Restaurant ID `R001`–`R120`, or partner accounts provisioned by Ops Admin)
+  - **Delivery Partner (Rider) App:** `/?view=rider` (e.g., `RID-BLR-01`, `RID-MUM-01`, `RID-CHN-01`)
+  - **Ops Admin Command Center:** `/?view=ops`
+
+---
+
+## AI Usage Log
+
+| Area | How AI / LLMs Were Used | Verification & Code Grounding |
+| :--- | :--- | :--- |
+| **Architecture & Full-Stack Implementation** | Used AI coding assistance (Google Antigravity) to scaffold FastAPI routers, React/Tailwind multi-portal views, SQLAlchemy models, Hyperswitch orchestration, and test suites. | Every generated endpoint, schema, and guardrail was executed and verified end-to-end against `pytest` (`22/22` passing) and `evals/run_evals.py` (`40/40` passing). |
+| **Runtime Agent (`backend/app/agent.py`)** | Uses `GROQ_API_KEY` (`openai/gpt-oss-20b` / `llama-3.3-70b`) or `GEMINI_API_KEY` via OpenAI-compatible tool calling over the 8 MCP tools, plus a code-grounded MCP precheck & deterministic fallback. | Prevents LLM tool-skipping on weather/time recommendations, bare dish browsing, unavailable dishes, and upfront allergen/diet traps (`mcp-grounded` precheck), while enforcing guardrails strictly in Python (`guardrails.py`). |
+| **Visuals & Eval Benchmarking** | Iterated on prompt handling using failing eval traces (plural allergen forms, city aliases, high-value double-confirmation, LLM precheck grounding). | Verified `0` constraint violations across `40/40` intents locally and verified live Render + Neon PostgreSQL `/mcp` and `/api/chat` flows. |
 
 ---
 
